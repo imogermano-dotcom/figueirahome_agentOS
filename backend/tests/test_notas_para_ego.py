@@ -64,7 +64,7 @@ class _BD:
 def _preparar(monkeypatch, bd, *, ligado=True, escrever=None, conversa=None):
     monkeypatch.setattr(np_, "get_supabase", lambda: bd)
     monkeypatch.setattr(settings, "lead_compra_ego_desde", "2026-11-01T00:00:00+00:00")
-    monkeypatch.setattr(settings, "lead_notas_ego", "1" if ligado else "")
+    monkeypatch.setattr(settings, "lead_notas_ego", "2026-11-01T00:00:00+00:00" if ligado else "")
     escritas = []
 
     def _escrever(lead_id, texto):
@@ -190,6 +190,54 @@ def test_lead_de_outra_entrada_nao_leva_notas(monkeypatch):
     bd = _BD([_linha(ego_lead_em=H(80), respondeu_em=H(4))])
     escritas = _preparar(monkeypatch, bd)
     assert np_.notas_para_ego(AGORA)["pendentes"] == 0 and escritas == []
+
+
+def test_hora_da_nota_e_a_do_evento_nao_a_da_escrita():
+    l = _linha(respondeu_em=H(4), interesse_real_em=H(3), nao_contactar_em=H(1), follow_up_em=H(6))
+    assert np_.quando_do_evento("respondeu", l, AGORA) == AGORA - timedelta(hours=4)
+    assert np_.quando_do_evento("sem_resposta_lembrete", l, AGORA) == AGORA - timedelta(hours=4), "lembrete + 2 h"
+    t = np_.texto_da_nota("interesse_real", l, [], AGORA)
+    assert t.startswith("[Matilde 28/11 12:00] "), "15:00 UTC - 3 h = 12:00 em Lisboa (inverno)"
+
+
+def test_resposta_sem_conteudo_nao_gera_nota():
+    """Só a mensagem pré-preenchida da Meta (incl. a variante «seu formulário»): não há o que dizer à consultora."""
+    msgs = [{"role": "user", "content": "Olá! Preenchi seu formulário e gostaria de saber mais sobre sua empresa. Email: x@example.com"}]
+    assert np_.texto_da_nota("respondeu", _linha(), msgs, AGORA) is None
+
+
+def test_resumo_que_e_o_texto_do_botao_da_meta_fica_de_fora_da_nota():
+    l = _linha(interesse_real_motivo="pedido de informação", interesse_real_resumo="Olá! Preenchi o teu formulário e gostaria de saber mais. Email: x@example.com Full name: Nome Teste")
+    t = np_.texto_da_nota("interesse_real", l, [], AGORA)
+    assert "Interesse real (pedido de informação)." in t and "Resumo" not in t and "example.com" not in t
+
+
+def test_evento_sem_texto_nao_conta_como_pendente(monkeypatch):
+    bd = _BD([_linha(respondeu_em=H(4))])
+    escritas = _preparar(monkeypatch, bd, conversa=(AGORA - timedelta(hours=1), [{"role": "user", "content": "Olá! Preenchi seu formulário e gostaria"}]))
+    r = np_.notas_para_ego(AGORA)
+    assert r["pendentes"] == 0 and escritas == []
+
+
+def test_so_as_entradas_desde_a_data_da_flag(monkeypatch):
+    """A flag é uma data: o corte chega ao filtro do servidor e uma data inválida deixa tudo desligado."""
+    pedidos = []
+
+    class _QQ(_Q):
+        def gte(self, col, val):
+            pedidos.append((col, val))
+            return self
+
+    class _BDQ(_BD):
+        def table(self, nome): return _QQ(self, nome)
+
+    bd = _BDQ([_linha(respondeu_em=H(4))])
+    _preparar(monkeypatch, bd)
+    monkeypatch.setattr(settings, "lead_notas_ego", "2026-11-27T00:00:00+00:00")
+    np_.notas_para_ego(AGORA)
+    assert ("meta_created_at", "2026-11-27T00:00:00+00:00") in pedidos, "o corte vence a data de ativação (2026-11-01)"
+    monkeypatch.setattr(settings, "lead_notas_ego", "1")
+    assert np_.notas_para_ego(AGORA)["ligado"] is False
 
 
 def test_processar_leva_a_contagem_das_notas(monkeypatch):

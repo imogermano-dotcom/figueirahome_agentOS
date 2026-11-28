@@ -206,7 +206,7 @@ _NEGACAO = re.compile(r"\b(n[ãa]o|nunca|sem|deixei)\b", re.I)
 
 # Texto que o botão do formulário da Meta pré-preenche no WhatsApp («Olá! Preenchi o teu formulário e gostaria de saber mais
 # sobre o teu negócio…»): a pessoa só o envia, não diz nada sobre o imóvel (23/11: marcava interesse real e ia para o OBS do eGO).
-_PRE_PREENCHIDA = re.compile(r"^\s*ol[áa]!?\s*preenchi o teu formul[áa]rio", re.I)
+_PRE_PREENCHIDA = re.compile(r"^\s*ol[áa]!?\s*preenchi\s+(?:o\s+|a\s+)?(?:teu\s+|seu\s+|vosso\s+)?formul[áa]rio", re.I)  # 28/11: «Preenchi seu formulário» (PT-BR) escapava
 
 
 def e_mensagem_pre_preenchida(texto: str | None) -> bool:
