@@ -74,6 +74,16 @@ def test_nota_vazia_nao_chega_ao_eGO(monkeypatch, texto):
         ego_api.inserir_nota(1, texto)
 
 
+def test_objeto_fixo_nao_le_a_lead(monkeypatch):
+    """Oportunidade que não nasceu de uma lead nossa: o id é o da API e o `GetLead` não se aplica."""
+    c = _Cliente()
+    monkeypatch.setattr(ego_api, "_pedido", lambda *a, **k: pytest.fail("não devia ler a lead"))
+    monkeypatch.setattr(ego_api.httpx, "Client", lambda **kw: c)
+    monkeypatch.setattr(ego_api, "_sessao_valida", lambda cl: {"token": "t", "application_id": 6429, "security_user_id": 92411})
+    assert ego_api.inserir_nota(777, "x", objeto=3) == {"objeto": 3, "nota_id": 777}
+    assert c.posts[0][2]["objectName"] == 3 and c.posts[0][2]["objectId"] == 777
+
+
 # ── escrever_na_lead: observações da lead (as notas de uma lead por promover não se veem no ecrã, 28/11) ─────────────────────────
 
 

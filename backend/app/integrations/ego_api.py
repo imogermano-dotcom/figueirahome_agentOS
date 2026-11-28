@@ -440,12 +440,13 @@ def objeto_da_lead(lead_id: int) -> int:
     return _OBJETO_OPORTUNIDADE if isinstance(lead, dict) and lead.get("upgradeUserID") else _OBJETO_LEAD
 
 
-def inserir_nota(lead_id: int, texto: str) -> dict:
-    """Nota na lead (`objectName` 14) ou, se já foi promovida, na oportunidade (3, mesmo id) — `InsertNote`. Devolve
-    `{objeto, nota_id}`; levanta se o eGO não devolver o id da nota. Nunca cria uma 2.ª lead nem altera nada além da nota."""
+def inserir_nota(lead_id: int, texto: str, objeto: int | None = None) -> dict:
+    """Nota na lead (`objectName` 14) ou, se já foi promovida, na oportunidade (3, mesmo id) — `InsertNote`. `objeto` fixa o destino
+    (3 para uma oportunidade que não nasceu de uma lead nossa: o id é o da API, `GetLead` não se aplica). Devolve `{objeto, nota_id}`;
+    levanta se o eGO não devolver o id da nota. Nunca cria uma 2.ª lead nem altera nada além da nota."""
     if not (texto or "").strip():
         raise EgoApiErro("Nota vazia")
-    objeto = objeto_da_lead(lead_id)
+    objeto = objeto or objeto_da_lead(lead_id)
     with httpx.Client(timeout=30, headers={"User-Agent": _UA}) as c:
         s = _sessao_valida(c)
         corpo = {"objectId": lead_id, "objectName": objeto, "description": texto.strip(),

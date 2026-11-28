@@ -240,6 +240,84 @@ def test_so_as_entradas_desde_a_data_da_flag(monkeypatch):
     assert np_.notas_para_ego(AGORA)["ligado"] is False
 
 
+# ── a pessoa que já tinha oportunidade ativa deste imóvel: nota na oportunidade, nunca lead nova ───────────────────────────────
+
+
+def _ops(monkeypatch, *, ref="VEN_1", api=({"id": 777, "name": "VEN_1"},), mesmo=True):
+    monkeypatch.setattr(lpe, "_oportunidades_ativas", lambda tel, email=None: [{"oportunidade_ref": ref, "imovel_ref": "FH0001" if mesmo else "FH9999"}] if ref else [])
+    monkeypatch.setattr(ego_api, "oportunidades_ativas", lambda: list(api))
+
+
+def test_id_da_oportunidade_pela_ref_e_pelo_nome_da_api(monkeypatch):
+    _ops(monkeypatch)
+    assert np_.id_da_oportunidade(_linha(imovel_ref="FH0001")) == 777
+    _ops(monkeypatch, api=({"id": 5, "name": "VEN_OUTRA"},))
+    assert np_.id_da_oportunidade(_linha(imovel_ref="FH0001")) is None, "a ref não está na API"
+    _ops(monkeypatch, ref=None)
+    assert np_.id_da_oportunidade(_linha(imovel_ref="FH0001")) is None
+    _ops(monkeypatch, mesmo=False)
+    assert np_.id_da_oportunidade(_linha(imovel_ref="FH0001")) is None, "oportunidade de outro imóvel não conta"
+
+
+def test_nota_de_reentrada_escreve_na_oportunidade_com_objeto_3(monkeypatch):
+    _ops(monkeypatch)
+    monkeypatch.setattr(settings, "lead_notas_ego", "2026-11-01T00:00:00+00:00")
+    chamadas = []
+    monkeypatch.setattr(ego_api, "inserir_nota", lambda i, t, objeto=None: chamadas.append((i, t, objeto)) or {"objeto": 3, "nota_id": 9})
+    r = np_.nota_de_reentrada(_linha(imovel_ref="FH0001", ad_name="Anúncio X"), AGORA)
+    assert r == {"objeto": 3, "nota_id": 9}
+    (i, t, objeto), = chamadas
+    assert (i, objeto) == (777, 3) and t.startswith("[Matilde 28/11 15:00] Voltou a pedir informação pelo anúncio Anúncio X") and "WhatsApp" in t
+    np_.nota_de_reentrada(_linha(imovel_ref="FH0001"), AGORA, recusou=True)
+    assert "recusou o WhatsApp" in chamadas[-1][1]
+
+
+def test_nota_de_reentrada_desligada_ou_anterior_ao_corte_ou_sem_oportunidade_nao_escreve(monkeypatch):
+    _ops(monkeypatch)
+    monkeypatch.setattr(ego_api, "inserir_nota", lambda *a, **k: pytest.fail("não devia escrever"))
+    monkeypatch.setattr(settings, "lead_notas_ego", "")
+    assert np_.nota_de_reentrada(_linha(imovel_ref="FH0001"), AGORA) is None
+    monkeypatch.setattr(settings, "lead_notas_ego", "2026-11-28T00:00:00+00:00")
+    assert np_.nota_de_reentrada(_linha(imovel_ref="FH0001", meta_created_at=H(48)), AGORA) is None, "entrada anterior ao corte"
+    _ops(monkeypatch, ref=None)
+    monkeypatch.setattr(settings, "lead_notas_ego", "2026-11-01T00:00:00+00:00")
+    assert np_.nota_de_reentrada(_linha(imovel_ref="FH0001"), AGORA) is None
+
+
+def test_nota_de_reentrada_nunca_levanta(monkeypatch):
+    _ops(monkeypatch)
+    monkeypatch.setattr(settings, "lead_notas_ego", "2026-11-01T00:00:00+00:00")
+
+    def _rebenta(*a, **k):
+        raise ego_api.EgoApiErro("HTTP 500")
+
+    monkeypatch.setattr(ego_api, "inserir_nota", _rebenta)
+    assert np_.nota_de_reentrada(_linha(imovel_ref="FH0001"), AGORA) is None
+
+
+def test_conversa_sem_lead_nossa_vai_como_nota_na_oportunidade(monkeypatch):
+    """Sem `ego_lead_id` (a lead não se criou porque já havia oportunidade): as respostas seguintes vão para a oportunidade."""
+    bd = _BD([_linha(ego_lead_id=None, imovel_ref="FH0001", respondeu_em=H(4))])
+    escritas = _preparar(monkeypatch, bd)
+    _ops(monkeypatch)
+    notas_op = []
+    monkeypatch.setattr(ego_api, "inserir_nota", lambda i, t, objeto=None: notas_op.append((i, objeto, t)) or {"objeto": 3, "nota_id": 42})
+    r = np_.notas_para_ego(AGORA)
+    assert (r["pendentes"], r["escritas"], r["erros"]) == (1, 1, 0) and escritas == []
+    (i, objeto, t), = notas_op
+    assert (i, objeto) == (777, 3) and "respondeu à Matilde" in t
+    (x,) = bd.logs
+    assert x["resumo"]["lead_id"] == 777 and x["resumo"]["onde"] == 3
+
+
+def test_sem_lead_nossa_e_sem_oportunidade_nao_ha_onde_escrever(monkeypatch):
+    bd = _BD([_linha(ego_lead_id=None, imovel_ref="FH0001", respondeu_em=H(4))])
+    escritas = _preparar(monkeypatch, bd)
+    _ops(monkeypatch, ref=None)
+    r = np_.notas_para_ego(AGORA)
+    assert r["pendentes"] == 0 and escritas == [] and bd.logs == []
+
+
 def test_processar_leva_a_contagem_das_notas(monkeypatch):
     monkeypatch.setattr(settings, "lead_compra_ego_desde", "2026-11-01T00:00:00+00:00")
     monkeypatch.setattr(lpe, "preencher_responsavel_meta", lambda: {})

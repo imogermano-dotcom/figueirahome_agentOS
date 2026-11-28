@@ -689,6 +689,42 @@ def test_entrada_de_pessoa_com_oportunidade_ativa_nao_cria_e_fica_marcada(monkey
     assert bd.updates[-1][1]["ego_lead_em"], "a marca fica: o cron não volta a tratá-la"
 
 
+def _espia_reentrada(monkeypatch):
+    notas, avisos = [], []
+    monkeypatch.setattr("app.notas_para_ego.nota_de_reentrada", lambda linha, agora, recusou=False: notas.append(recusou))
+    monkeypatch.setattr(lp, "_avisar_oportunidade_ativa", lambda linha, ops: avisos.append(ops))
+    monkeypatch.setattr(lp, "_oportunidades_ativas", lambda tel, email=None: [{"oportunidade_ref": "VEN_1", "responsavel": "Ana Teste"}])
+    return notas, avisos
+
+
+def test_entrada_com_oportunidade_ativa_deste_imovel_escreve_nota_na_oportunidade_e_avisa(monkeypatch):
+    """#17 (28/11): quem reaparece e já tem oportunidade ativa deste imóvel não leva lead nova: a oportunidade ganha uma nota."""
+    bd, enviados = _entrada(monkeypatch, responsavel="Ana Teste")
+    notas, avisos = _espia_reentrada(monkeypatch)
+    r = lp.entrada_meta("m1", None, OPTIN_SIM)
+    assert r["resultado"] == "oportunidade_ativa" and enviados == []
+    assert notas == [False] and len(avisos) == 1
+
+
+def test_entrada_de_quem_recusa_com_oportunidade_ativa_leva_nota_mas_nao_repete_o_email(monkeypatch):
+    """O email da recusa já vai à consultora pelo n8n."""
+    bd, enviados = _entrada(monkeypatch, responsavel="Ana Teste")
+    notas, avisos = _espia_reentrada(monkeypatch)
+    assert lp.entrada_meta("m1", None, "não")["resultado"] == "oportunidade_ativa"
+    assert notas == [True] and avisos == [] and enviados == []
+
+
+def test_entrada_com_oportunidade_de_outro_imovel_continua_a_criar_lead_e_nao_escreve_nota(monkeypatch):
+    """Regra do Miguel de 11/11: imóvel diferente é interesse novo."""
+    bd, enviados = _entrada(monkeypatch, responsavel="Ana Teste")
+    bd.imovel_da_oportunidade = "FH9999"
+    notas, avisos = _espia_reentrada(monkeypatch)
+    monkeypatch.setattr(lp, "_responsavel_da_oportunidade", lambda tel, email=None: "Ana Teste")
+    monkeypatch.setattr(lp, "_oportunidades_ativas", lambda tel, email=None: [{"oportunidade_ref": "VEN_1", "imovel_ref": "FH9999"}])
+    r = lp.entrada_meta("m1", None, OPTIN_SIM)
+    assert r["resultado"] == "criada" and len(enviados) == 1 and notas == [] and avisos == []
+
+
 def test_entrada_o_imovel_do_n8n_manda_e_o_do_contacto_nao_e_reescrito(monkeypatch):
     """Numa reentrada `contactos.imovel_ref` é o da 1.ª entrada: a lead leva o novo, o contacto fica como estava."""
     vistos = []

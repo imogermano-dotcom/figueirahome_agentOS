@@ -86,11 +86,46 @@ def _desde() -> datetime | None:
         return None
 
 
+def id_da_oportunidade(linha: dict) -> int | None:
+    """Id (da API) da oportunidade ativa **deste imóvel** da pessoa: a ref (`VEN_…`) vem de `oportunidades` por telefone ou email, o id
+    da lista da API pelo nome. Melhor esforço, nunca levanta: sem ela não há onde escrever."""
+    try:
+        ops = [o for o in lpe._oportunidades_ativas(lpe.telefone_da_linha(linha), linha.get("email")) if lpe._mesmo_imovel([o], linha.get("imovel_ref"))]
+        refs = {o["oportunidade_ref"] for o in ops if o.get("oportunidade_ref")}
+        if not refs:
+            return None
+        return next((int(o["id"]) for o in ego_api.oportunidades_ativas() if o.get("name") in refs and str(o.get("id", "")).isdigit()), None)
+    except Exception:
+        logger.exception("Falha a procurar a oportunidade ativa da lead %s", linha.get("id"))
+        return None
+
+
+def nota_de_reentrada(linha: dict, agora: datetime, *, recusou: bool = False) -> dict | None:
+    """A pessoa voltou a pedir informação (novo formulário da Meta) e já tem oportunidade ativa deste imóvel: não se cria lead nova
+    (pedido #17, 28/11), a oportunidade ganha uma nota. Só com `LEAD_NOTAS_EGO` e entradas desde a data de corte. Nunca levanta."""
+    desde = _desde()
+    entrada = lpe._dt(linha.get("meta_created_at"))
+    if not desde or (entrada and entrada < desde):
+        return None
+    try:
+        op = id_da_oportunidade(linha)
+        if not op:
+            return None
+        hora = agora.astimezone(ZoneInfo("Europe/Lisbon")).strftime("%d/%m %H:%M")
+        anuncio = linha.get("ad_name") or linha.get("imovel_ref") or "o imóvel"
+        texto = (f"[Matilde {hora}] Voltou a pedir informação pelo anúncio {anuncio} (novo formulário da Meta)"
+                 + (": recusou o WhatsApp, contactar por telefone." if recusou else ". A Matilde contacta-a por WhatsApp."))
+        return ego_api.inserir_nota(op, texto, objeto=3)
+    except Exception:
+        logger.exception("Falha a escrever a nota de reentrada da lead %s", linha.get("id"))
+        return None
+
+
 def _candidatas(agora: datetime) -> list[dict]:
     desde = _desde()
     resp = (
         get_supabase().table("contactos").select(_COLUNAS)
-        .not_.is_("meta_lead_id", "null").not_.is_("ego_lead_id", "null").contains("tipo_contacto", ["comprador"])
+        .not_.is_("meta_lead_id", "null").not_.is_("ego_lead_em", "null").contains("tipo_contacto", ["comprador"])
         .gte("meta_created_at", max(settings.lead_compra_ego_desde, desde.isoformat()) if desde else settings.lead_compra_ego_desde)
         .gte("meta_created_at", (agora - timedelta(days=IDADE_MAX_DIAS)).isoformat())
         .order("meta_created_at").limit(200).execute()
@@ -106,12 +141,12 @@ def _ja_escritas(ids: list[str]) -> set[tuple[str, str]]:
     return {(x["resumo"].get("meta_lead_id"), x["resumo"].get("evento")) for x in r}
 
 
-def _registar(linha: dict, evento: str, resultado: dict, agora: datetime) -> None:
+def _registar(linha: dict, alvo: int, evento: str, resultado: dict, agora: datetime) -> None:
     """Sem este registo a nota repetia-se na volta seguinte. Se falhar, só se regista o aviso (a nota já está no eGO)."""
     try:
         get_supabase().table("agente_sync_log").insert({"tipo": "ego_nota", "origem": "cron", "resumo": {
             "meta_lead_id": linha["meta_lead_id"], "contacto_id": str(linha["id"]), "evento": evento,
-            "lead_id": linha["ego_lead_id"], "onde": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat()}}).execute()
+            "lead_id": alvo, "onde": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat()}}).execute()
     except Exception:
         logger.exception("Nota %s da lead %s escrita no eGO mas por registar: pode repetir-se", evento, linha.get("id"))
 
@@ -132,22 +167,27 @@ def notas_para_ego(agora: datetime | None = None) -> dict:
             if tel and (linha.get("respondeu_em") or linha.get("follow_up_em")):
                 atividade = lpe._conversa_do(tel, lpe._dt(linha.get("meta_created_at")))[0]
                 mensagens = lpe._mensagens_do(tel, lpe._dt(linha.get("meta_created_at")))
-            for evento in eventos_da_linha(linha, atividade, agora):
-                if (linha["meta_lead_id"], evento) in feitas:
+            eventos = [(e, t) for e in eventos_da_linha(linha, atividade, agora) if (linha["meta_lead_id"], e) not in feitas
+                       and (t := texto_da_nota(e, linha, mensagens, agora))]
+            if not eventos:
+                continue
+            alvo, objeto = linha.get("ego_lead_id"), None
+            if not alvo:  # sem lead nossa (a pessoa já tinha oportunidade ativa deste imóvel): a conversa vai como nota nessa oportunidade
+                alvo, objeto = id_da_oportunidade(linha), 3
+                if not alvo:
                     continue
-                texto = texto_da_nota(evento, linha, mensagens, agora)
-                if not texto:
-                    continue
+            for evento, texto in eventos:
                 contagem["pendentes"] += 1
                 if not ligado or contagem["escritas"] + contagem["erros"] >= LIMITE_POR_VOLTA:
                     continue
                 try:
-                    r = ego_api.escrever_na_lead(int(linha["ego_lead_id"]), texto)
+                    r = (ego_api.escrever_na_lead(int(alvo), texto) if objeto is None
+                         else ego_api.inserir_nota(int(alvo), texto, objeto=objeto))
                 except Exception:
                     logger.exception("Falha a escrever a nota %s da lead %s no eGO", evento, linha.get("id"))
                     contagem["erros"] += 1
                     break  # os eventos seguintes desta lead esperam: as notas seguem a ordem em que aconteceram
-                _registar(linha, evento, r, agora)
+                _registar(linha, int(alvo), evento, r, agora)
                 contagem["escritas"] += 1
     except Exception:
         logger.exception("Falha na volta das notas para o eGO")

@@ -320,7 +320,7 @@ def _avisar_oportunidade_ativa(linha: dict, ops: list[dict]) -> None:
             "Já tem oportunidade ativa no eGO: " + ", ".join(sorted({o.get("oportunidade_ref") or "?" for o in ops})) + ".",
             f"Resumo: {resumo}" if resumo else None,
             "",
-            "Não se criou lead nova (evita duplicar). Se quiseres, acrescenta uma nota na oportunidade.",
+            "Não se criou lead nova (evita duplicar): a Matilde acrescenta uma nota na oportunidade com o que a pessoa disser.",
         ) if p is not None)
         notificar(f"Lead Meta com oportunidade ativa — {linha.get('imovel_ref') or 'imóvel?'}", corpo, para_extra=emails)
     except Exception:
@@ -703,6 +703,8 @@ def processar(agora: datetime | None = None) -> dict:
                 contagem["ja_existiam"] += 1
                 contagem["avisadas"] = contagem.get("avisadas", 0) + 1
                 _avisar_oportunidade_ativa(linha, ops)
+                from app.notas_para_ego import nota_de_reentrada
+                nota_de_reentrada(linha, agora)
             elif not (linha.get("email") or "").strip():  # a Web API recusa sem email: fica por criar, à vista
                 logger.warning("Lead %s sem email: não se cria no eGO (Web API exige)", linha["id"])
                 contagem["erros"] += 1
@@ -831,8 +833,19 @@ def _criar_pela_entrada(linha: dict, agora: datetime, *, recusou: bool, via: str
     get_supabase().table("contactos").update(marca).eq("id", linha["id"]).execute()
     fechar_tarefas_da_lead(linha)
     registar_marcas(via, agora, [linha["id"]], resultado=resultado)
+    if resultado == "oportunidade_ativa":
+        _reentrada_com_oportunidade(linha, tel, agora, recusou)
     return {"resultado": resultado, "criada": resultado == "criada", "verificado_no_ego": verificado,
             "responsavel": responsavel, "email_responsavel": _email_do_responsavel(responsavel)}
+
+
+def _reentrada_com_oportunidade(linha: dict, tel: str | None, agora: datetime, recusou: bool) -> None:
+    """A pessoa já tem oportunidade ativa deste imóvel (pedido #17, 28/11): não se cria lead nova; a oportunidade ganha uma nota e a
+    consultora é avisada por email (quem recusa o WhatsApp já a recebe no email do n8n, por isso aí não se repete). Nunca levanta."""
+    from app.notas_para_ego import nota_de_reentrada  # import aqui: o módulo usa este (ciclo)
+    nota_de_reentrada(linha, agora, recusou=recusou)
+    if not recusou:
+        _avisar_oportunidade_ativa(linha, _oportunidades_ativas(tel, linha.get("email")))
 
 
 def aceitou_whatsapp(resposta: str | None) -> bool:

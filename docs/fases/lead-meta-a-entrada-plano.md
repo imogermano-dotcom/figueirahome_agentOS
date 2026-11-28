@@ -1,6 +1,6 @@
 # Lead da Meta no eGO à entrada, e a conversa como nota (plano, pedido #17 reaberto a 26/11)
 
-> Estado 27/11: **só plano, nada implementado.** Cada fase espera o OK do utilizador (código, commit, push, deploy, interruptor, e escritas no eGO).
+> Estado 28/11: **F1–F4 implementadas e em produção** (ver «Estado final» no fim). Cada passo teve o OK do utilizador (código, commit, push, deploy, interruptor, e escritas no eGO).
 
 ## Pedido
 
@@ -149,3 +149,13 @@ Contrato (OpenAPI local `docs/eGO-api/api-1.json`): `POST /note/Note/InsertNote?
 
 ### Ordem e OKs
 F2 código+testes → commit/push → deploy (nada escreve) → **teste real com lead de teste (OK expresso, escreve no eGO)** → F3 código+testes → commit/push → deploy com `LEAD_NOTAS_EGO` vazio → ligar → ver 1–2 leads reais → F4.
+
+
+## Estado final (28/11)
+
+- **F1 (à entrada):** `POST /api/leads/meta/{id}/entrada` chamado pelo n8n, `LEAD_ENTRADA_EGO=1`. Para quem aceita e para quem recusa o WhatsApp (ponto único; a recusa leva o OBS da recusa e `via=recusa`).
+- **F2 (cliente):** `ego_api.inserir_nota` (`InsertNote` exige `historicTypeId` > 0, usa-se 84 «WhatsApp»; testado na lead de teste «TESTE InsertLead 2 - apagar»).
+- **F3 (a conversa):** `notas_para_ego`, no cron de 10 em 10 min. **Mudança face ao plano:** escreve nas **observações** da lead (`ego_api.escrever_na_lead`, via `atualizar_lead`) em vez de nota, porque as notas de uma lead por promover não se veem no ecrã do eGO (a observação vê-se no cartão). Lead promovida, ou observações acima de 3000 caracteres → nota (objectName 3 / 14). `LEAD_NOTAS_EGO` é uma **data ISO de corte** (entradas desde essa data; inválida = desligado). Eventos: respondeu, interesse real, recusa, sem resposta ao lembrete. A escalada não tem evento próprio (de comprador conta como interesse real). Primeira volta real 28/11 18:30 UTC: 10 entradas, 3 em observações e 7 como nota na oportunidade, sem erros.
+- **F4:** `elegivel` passou a ser a **rede** (comprador sem lead 10 min depois da entrada, tenha respondido ou não, `REDE_MINUTOS`); saíram `_candidatas_interesse`, `_candidatas_paradas` e o OBS «conversa parou»; `tratar_respondeu_depois` **nunca cria lead nova** (decisão A do utilizador): email à consultora, conversa nas observações/notas. Saiu `LEAD_NOVA_DEPOIS_DESDE`. `LEAD_RESPONDEU_EGO` só liga o aviso por email; `LEAD_INTERESSE_EGO` continua a marcar o interesse real que alimenta as notas.
+- **Reaparecimento com oportunidade ativa do mesmo imóvel (decisão A, 28/11):** `_criar_pela_entrada` (e a rede) chamam `notas_para_ego.nota_de_reentrada`: nota na oportunidade (`objectName` 3, id da API achado pelo nome `VEN_…` em `ego_api.oportunidades_ativas`), email à consultora (não repetido na recusa, que já o recebe do n8n). Sem `ego_lead_id`, `notas_para_ego` resolve a oportunidade pelo mesmo caminho e escreve aí as respostas seguintes. Imóvel diferente continua a criar lead (regra de 11/11).
+- **Por fazer:** gatilho no fim de cada turno em vez do cron; 1.ª lead real a passar pelo `/entrada`.
