@@ -1,5 +1,5 @@
-"""A lead que responde depois de criada: ver o estado no eGO e criar lead nova se já não está na caixa
-(`docs/fases/lead-responde-depois-estado-plano.md`).
+"""A lead que responde depois de criada: avisa a consultora por email, estando a lead na caixa ou já promovida. Nunca cria uma
+2.ª lead (pedido #17, F4, 28/11; antes criava-a com `LEAD_NOVA_DEPOIS_DESDE`). `docs/fases/lead-responde-depois-estado-plano.md`.
 
 Telefones de teste: `912345678`. Sem rede: Supabase, eGO e `notificar` são duplos.
 """
@@ -76,15 +76,14 @@ def _lead(**kw):
 
 
 def _usa(monkeypatch, bd, caixa=(), ativacao=None, criar=None, oportunidade="VEN_1"):
+    # `ativacao`/`oportunidade` ficam por compatibilidade com os testes; já não há lead nova (a `criar` falha se for chamada)
     monkeypatch.setattr(settings, "lead_respondeu_ego", "1")
     monkeypatch.setattr(settings, "lead_compra_ego_desde", "2026-10-17T00:00:00+00:00")
-    monkeypatch.setattr(settings, "lead_nova_depois_desde", ativacao or "")
     monkeypatch.setattr(lp, "get_supabase", lambda: bd)
     monkeypatch.setattr(lp.ego_api, "leads_abertas", lambda: list(caixa))
-    monkeypatch.setattr(lp, "_oportunidade_da_lead", lambda l: oportunidade)
     monkeypatch.setattr(lp, "_imovel_da_entrada", lambda l: l)
     criadas = []
-    monkeypatch.setattr(lp, "_criar_lead", criar or (lambda linha, tel, **k: criadas.append(linha) or 777))
+    monkeypatch.setattr(lp, "_criar_lead", criar or (lambda linha, tel, **k: pytest.fail("nunca se cria uma 2.ª lead")))
     avisos = []
     monkeypatch.setattr(lp, "notificar", lambda assunto, corpo, **k: avisos.append((assunto, corpo, k)))
     return criadas, avisos
@@ -105,65 +104,16 @@ def test_lead_ainda_na_caixa_so_manda_email_e_nao_cria(monkeypatch):
     assert tabela == "agente_tarefas" and tarefa["tipo"] == "lead_ego_aviso" and "respondeu depois" in tarefa["descricao"]
 
 
-def test_lead_fora_da_caixa_cria_lead_nova_marca_e_avisa_com_a_oportunidade(monkeypatch):
+def test_lead_ja_promovida_so_manda_email_e_nunca_cria_lead_nova(monkeypatch):
+    """Antes (com `LEAD_NOVA_DEPOIS_DESDE`) criava-se uma 2.ª lead: agora a conversa vai como nota na oportunidade e a consultora é avisada."""
     bd = _BD([_lead()])
     criadas, avisos = _usa(monkeypatch, bd, caixa=[], ativacao=ATIVA)
-    assert lp.tratar_respondeu_depois(AGORA) == {"avisadas": 0, "criadas": 1, "erros": 0}
-    (nova,) = criadas
-    assert nova["voltou_a_responder"] and nova["oportunidade_anterior"] == "VEN_1"
-    assert "Têm garagem" in nova["respostas_da_pessoa"] and PRE not in nova["respostas_da_pessoa"]
-    (id_, marca), = bd.updates
-    assert id_ == "c1" and marca["ego_lead_id"] == 777 and marca["ego_lead_em"] == AGORA.isoformat()
-    (_, corpo, _), = avisos
-    assert "oportunidade VEN_1" in corpo and "criou-se uma lead nova" in corpo
-    log = [v for t, v in bd.inserts if t == "agente_sync_log"]
-    assert log and log[0]["resumo"]["via"] == "respondeu_depois" and log[0]["resumo"]["contactos"] == ["c1"]
-
-
-def test_obs_da_lead_nova():
-    obs = lp.observacao_da_lead(_lead() | {"voltou_a_responder": True, "oportunidade_anterior": "VEN_1",
-                                          "respostas_da_pessoa": "Pediu: Têm garagem?"}, com_imovel=True, ja_conhecido=True)
-    assert "voltou a responder à Matilde depois de a lead anterior ser tratada (oportunidade VEN_1)" in obs
-    assert "Respostas da pessoa: Pediu: Têm garagem?" in obs and "sem resposta" not in obs and "interesse real" not in obs
-
-
-def test_sem_data_de_ativacao_nunca_cria_so_o_email_da_caixa(monkeypatch):
-    bd = _BD([_lead()])
-    criadas, avisos = _usa(monkeypatch, bd, caixa=[], ativacao=None)
-    assert lp.tratar_respondeu_depois(AGORA) == {"avisadas": 0, "criadas": 0, "erros": 0}
-    assert not criadas and not avisos and not bd.inserts
-
-
-def test_conversa_anterior_a_ativacao_nao_cria(monkeypatch):
-    """O caso HD (23/11): a conversa toda é anterior ao deploy, por isso não se cria nada retroativamente."""
-    bd = _BD([_lead()])
-    criadas, avisos = _usa(monkeypatch, bd, caixa=[], ativacao=ISO(1))
-    assert lp.tratar_respondeu_depois(AGORA)["criadas"] == 0 and not criadas
-
-
-def test_no_maximo_uma_lead_nova_por_dia(monkeypatch):
-    bd = _BD([_lead()], logs=[{"resumo": {"via": "respondeu_depois", "contactos": ["c1"]}}])
-    criadas, _ = _usa(monkeypatch, bd, caixa=[], ativacao=ATIVA)
-    assert lp.tratar_respondeu_depois(AGORA)["criadas"] == 0 and not criadas
-    bd2 = _BD([_lead()], logs=[{"resumo": {"via": "cron", "contactos": ["c1"]}}, {"resumo": {"via": "respondeu_depois", "contactos": ["outro"]}}])
-    criadas2, _ = _usa(monkeypatch, bd2, caixa=[], ativacao=ATIVA)
-    assert lp.tratar_respondeu_depois(AGORA)["criadas"] == 1 and len(criadas2) == 1
-
-
-def test_sem_consultora_nao_cria_nem_marca_e_conta_erro(monkeypatch):
-    def _sem(linha, tel, **k):
-        raise lp.SemConsultora("imóvel sem responsável")
-
-    bd = _BD([_lead()])
-    criadas, avisos = _usa(monkeypatch, bd, caixa=[], ativacao=ATIVA, criar=_sem)
-    assert lp.tratar_respondeu_depois(AGORA) == {"avisadas": 0, "criadas": 0, "erros": 1}
-    assert not bd.updates and not avisos
-
-
-def test_sem_email_nao_cria(monkeypatch):
-    bd = _BD([_lead(email="")])
-    criadas, _ = _usa(monkeypatch, bd, caixa=[], ativacao=ATIVA)
-    assert lp.tratar_respondeu_depois(AGORA) == {"avisadas": 0, "criadas": 0, "erros": 1} and not criadas
+    assert lp.tratar_respondeu_depois(AGORA) == {"avisadas": 1, "criadas": 0, "erros": 0}
+    (_, corpo, k), = avisos
+    assert "promovida a oportunidade" in corpo and "nota na oportunidade" in corpo and "Têm garagem" in corpo and not criadas
+    assert not bd.updates, "não marca nada: a lead da entrada continua a ser a mesma"
+    (tabela, tarefa), = bd.inserts
+    assert tabela == "agente_tarefas" and tarefa["tipo"] == "lead_ego_aviso" and "respondeu depois" in tarefa["descricao"]
 
 
 def test_falha_da_api_do_eGO_nao_cria_nada(monkeypatch):
@@ -232,8 +182,6 @@ def test_a_volta_do_cron_trata_mesmo_sem_candidatas_a_criar(monkeypatch):
     _usa(monkeypatch, bd, caixa=[{"id": 60977396}], ativacao=ATIVA)
     monkeypatch.setattr(lp, "preencher_responsavel_meta", lambda: {})
     monkeypatch.setattr(lp, "_candidatas", lambda agora: [])
-    monkeypatch.setattr(lp, "_candidatas_interesse", lambda agora: [])
-    monkeypatch.setattr(lp, "_candidatas_paradas", lambda agora: [])
     assert lp.processar(AGORA)["respondeu_depois"]["avisadas"] == 1
 
 
@@ -251,7 +199,6 @@ def test_pre_preenchida_fora_do_resumo_e_das_respostas():
             {"role": "user", "content": "Até 250 mil"}]
     r = lp.respostas_da_pessoa(msgs)
     assert r.startswith("Pediu: Até 250 mil") and "Preenchi" not in r
-    assert lp.resumo_da_conversa([PRE, "Até 250 mil"]) == "Até 250 mil"
 
 
 def test_so_leads_nossas_tem_id_do_eGO(monkeypatch):

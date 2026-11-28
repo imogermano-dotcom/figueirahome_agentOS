@@ -58,8 +58,6 @@ class Settings(BaseSettings):
     lead_interesse_ego: str = ""
     # Compradores Meta que responderam à Matilde e deixaram a conversa parada: criar a lead no eGO (vazio = desligado).
     lead_respondeu_ego: str = ""
-    # Data/hora ISO a partir da qual a lead que responde depois de convertida dá lugar a uma lead NOVA no eGO (vazio = só email).
-    lead_nova_depois_desde: str = ""
     # Fase A2: grava as notas novas das oportunidades ativas lidas pela API do eGO (cron das 04:17). Vazio = só conta (dry-run).
     notas_api_ego: str = ""
     # Cria o esqueleto das oportunidades novas do eGO que o relatório ainda não trouxe (docs/fases/oportunidades-em-falta-pela-api-plano.md).

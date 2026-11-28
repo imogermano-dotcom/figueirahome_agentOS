@@ -239,14 +239,6 @@ def test_cron_cria_a_lead_de_quem_respondeu_com_interesse(monkeypatch):
     assert "interesse real (visita)" in corpos[0] and "Pediu visita." in corpos[0]
 
 
-def test_cron_sem_o_segredo_ignora_quem_respondeu(monkeypatch):
-    _ligado(monkeypatch, ligado=False)
-    bd = _BD([_interessada()])
-    _usa(monkeypatch, bd, lambda *a: pytest.fail("não devia criar"))
-    r = lp.processar(AGORA)
-    assert r["criadas"] == 0 and bd.updates == []
-
-
 def test_cron_nao_duplica_a_lead_que_ja_esta_na_caixa(monkeypatch):
     _ligado(monkeypatch)
     bd = _BD([_interessada()])
@@ -317,8 +309,7 @@ def test_consultas_do_cron_filtram_pela_entrada_da_lead_meta(monkeypatch):
     monkeypatch.setattr(settings, "lead_compra_ego_desde", "2026-10-20")
     monkeypatch.setattr(settings, "lead_interesse_ego", "1")
     lp._candidatas(AGORA)
-    lp._candidatas_interesse(AGORA)
-    assert filtros == ["meta_created_at", "meta_created_at"]
+    assert filtros == ["meta_created_at"]
 
 
 def test_recusa_de_contacto_antigo_com_lead_meta_recente_cria(monkeypatch):

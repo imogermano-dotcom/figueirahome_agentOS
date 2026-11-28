@@ -245,8 +245,6 @@ def test_processar_leva_a_contagem_das_notas(monkeypatch):
     monkeypatch.setattr(lpe, "preencher_responsavel_meta", lambda: {})
     monkeypatch.setattr(lpe, "tratar_respondeu_depois", lambda agora: {"avisadas": 0, "criadas": 0, "erros": 0})
     monkeypatch.setattr(lpe, "_candidatas", lambda agora: [])
-    monkeypatch.setattr(lpe, "_candidatas_interesse", lambda agora: [])
-    monkeypatch.setattr(lpe, "_candidatas_paradas", lambda agora: [])
     monkeypatch.setattr(np_, "notas_para_ego", lambda agora=None: {"ligado": True, "pendentes": 2, "escritas": 2, "erros": 0})
     assert lpe.processar(AGORA)["notas"]["escritas"] == 2
     monkeypatch.setattr(np_, "notas_para_ego", lambda agora=None: {"ligado": True, "pendentes": 0, "escritas": 0, "erros": 0})

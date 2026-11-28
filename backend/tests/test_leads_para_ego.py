@@ -21,28 +21,28 @@ ISO = lambda h: (AGORA - timedelta(hours=h)).isoformat()  # noqa: E731
 
 def _linha(**kw):
     base = {"id": "c1", "nome": "Teste", "telefone": "912345678", "telemovel": None, "email": "t@example.com",
-            "meta_lead_id": "123", "imovel_ref": "FH0001", "ad_name": "Anúncio X", "template_enviado_em": ISO(3),
+            "meta_lead_id": "123", "imovel_ref": "FH0001", "ad_name": "Anúncio X", "template_enviado_em": ISO(3), "meta_created_at": ISO(3),
             "respondeu_em": None, "contacto_humano_em": None, "whatsapp_falhou_em": None}
     return base | kw
 
 
-def test_template_ha_mais_de_2h_sem_resposta_e_elegivel():
+def test_entrada_sem_lead_ha_mais_de_10_min_e_elegivel_a_rede_da_entrada():
+    """F4 do #17: a lead nasce à entrada; passados `REDE_MINUTOS` sem lead, o cron cria-a, tenha a pessoa respondido ou não."""
     assert lp.elegivel(_linha(), AGORA)
-    assert not lp.elegivel(_linha(template_enviado_em=ISO(1.9)), AGORA)
+    assert lp.elegivel(_linha(meta_created_at=ISO(10 / 60 + 0.01), template_enviado_em=None), AGORA), "não depende do template"
+    assert not lp.elegivel(_linha(meta_created_at=ISO(5 / 60)), AGORA), "entrou há 5 min: a criação à entrada ainda pode chegar"
+    assert lp.elegivel(_linha(respondeu_em=ISO(1)), AGORA), "quem respondeu também fica na rede (já não há a janela das 2 h)"
+    assert lp.elegivel(_linha(whatsapp_falhou_em=ISO(1)), AGORA)
 
 
-@pytest.mark.parametrize("campo", ["respondeu_em", "contacto_humano_em", "ego_lead_em"])
-def test_quem_respondeu_ou_ja_tem_consultor_ou_ja_foi_tratada_nao_vai(campo):
+@pytest.mark.parametrize("campo", ["contacto_humano_em", "ego_lead_em"])
+def test_quem_ja_tem_consultor_ou_ja_foi_tratada_nao_vai(campo):
     assert not lp.elegivel(_linha(**{campo: ISO(1)}), AGORA)
     assert not lp.elegivel(_linha(**{campo: ISO(1), "whatsapp_falhou_em": ISO(1)}), AGORA)
 
 
-def test_numero_sem_whatsapp_vai_logo_mesmo_sem_template():
-    assert lp.elegivel(_linha(template_enviado_em=None, whatsapp_falhou_em=ISO(0.1)), AGORA)
-
-
-def test_sem_template_nem_falha_nao_vai():
-    assert not lp.elegivel(_linha(template_enviado_em=None), AGORA)
+def test_sem_data_de_entrada_nao_vai():
+    assert not lp.elegivel(_linha(meta_created_at=None), AGORA)
 
 
 def test_observacao_da_lead():
@@ -50,6 +50,25 @@ def test_observacao_da_lead():
     assert "Anúncio X" in o and "não recebeu" in o
     assert "FH0001" not in o, "com imóvel ligado a ref não vai no texto"
     assert "FH0001" in lp.observacao_da_lead(_linha(), com_imovel=False), "sem id do imóvel, a ref vai no texto"
+
+
+def test_obs_da_rede_diz_o_que_se_sabe_a_entrada_nao_um_sem_resposta_falso():
+    """F4 do #17: a rede cria 10 min depois da entrada, já não «2 h sem resposta»."""
+    sem = lp.observacao_da_lead(_linha() | {"acabou_de_entrar": True}, com_imovel=True)
+    assert "acabou de entrar" in sem and "sem resposta" not in sem
+    com = lp.observacao_da_lead(_linha() | {"acabou_de_entrar": True, "respostas_da_pessoa": "Pediu: Têm garagem?"}, com_imovel=True)
+    assert "respondeu à Matilde por WhatsApp" in com and "Respostas da pessoa: Pediu: Têm garagem?" in com
+    assert "ainda sem conversa" not in com and "sem resposta" not in com
+
+
+def test_rede_cria_a_lead_de_quem_respondeu_sem_esperar_2h(monkeypatch):
+    bd = _BD([_linha(meta_created_at=ISO(0.5), template_enviado_em=ISO(0.5), respondeu_em=ISO(0.4))])
+    enviados = []
+    _usa(monkeypatch, bd, lambda *a: enviados.append(a) or "555")
+    monkeypatch.setattr(lp, "_mensagens_do", lambda tel, desde=None: [{"role": "user", "content": "Têm garagem?"}])
+    r = lp.processar(AGORA)
+    assert (r["criadas"], r["erros"]) == (1, 0) and len(enviados) == 1
+    assert "respondeu à Matilde por WhatsApp" in enviados[0][3] and "sem resposta" not in enviados[0][3]
 
 
 def test_ja_nas_leads_por_telefone_ou_email():
@@ -356,15 +375,15 @@ def test_recusa_desligada_com_data_vazia_nao_toca_em_nada(monkeypatch):
 
 
 def test_recusa_de_contacto_anterior_a_ativacao_nao_cria(monkeypatch):
-    _, enviados = _recusa(monkeypatch, linha=_linha(meta_lead_id="m1", criado_em="2026-10-01T10:00:00+00:00"))
+    _, enviados = _recusa(monkeypatch, linha=_linha(meta_lead_id="m1", meta_created_at=None, criado_em="2026-10-01T10:00:00+00:00"))
     assert lp.recusou_whatsapp("m1")["resultado"] == "anterior_a_ativacao" and enviados == []
 
 
 def test_recusa_com_criado_em_so_data_como_na_base(monkeypatch):
     """`contactos.criado_em` é `date` ('2026-10-17'), não timestamp: a comparação não pode rebentar."""
-    _, enviados = _recusa(monkeypatch, linha=_linha(meta_lead_id="m1", criado_em="2026-10-17"))
+    _, enviados = _recusa(monkeypatch, linha=_linha(meta_lead_id="m1", meta_created_at=None, criado_em="2026-10-17"))
     assert lp.recusou_whatsapp("m1")["criada"] and len(enviados) == 1
-    _, enviados = _recusa(monkeypatch, linha=_linha(meta_lead_id="m1", criado_em="2026-10-16"))
+    _, enviados = _recusa(monkeypatch, linha=_linha(meta_lead_id="m1", meta_created_at=None, criado_em="2026-10-16"))
     assert lp.recusou_whatsapp("m1")["resultado"] == "anterior_a_ativacao" and enviados == []
 
 
@@ -826,19 +845,17 @@ def test_reentrada_com_mais_de_7_dias_nao_se_recupera():
     assert not lp.precisa_de_lead(velha, AGORA)
 
 
-def test_respondeu_e_contacto_humano_de_entrada_anterior_nao_bloqueiam_mas_os_desta_sim():
+def test_contacto_humano_de_entrada_anterior_nao_bloqueia_mas_o_desta_sim():
     antigo = ISO(24 * 20)
     assert lp.elegivel(_linha(meta_created_at=ISO(3), template_enviado_em=ISO(24 * 20), respondeu_em=antigo,
                               contacto_humano_em=antigo), AGORA)
-    assert not lp.elegivel(_linha(meta_created_at=ISO(3), respondeu_em=ISO(1)), AGORA)
     assert not lp.elegivel(_linha(meta_created_at=ISO(3), contacto_humano_em=ISO(1)), AGORA)
 
 
-def test_reentrada_espera_2h_desde_a_entrada_nao_desde_o_template_antigo():
+def test_reentrada_conta_desde_a_entrada_nova_nao_desde_o_rasto_antigo():
     r = _reentrada() | {"respondeu_em": None, "ego_lead_em": None}
     assert lp.elegivel(r, AGORA)  # entrou há 3 h
-    assert not lp.elegivel(r | {"meta_created_at": ISO(1)}, AGORA)  # entrou há 1 h
-    assert lp.elegivel(r | {"meta_created_at": ISO(0.5), "whatsapp_falhou_em": ISO(0.4)}, AGORA), "sem WhatsApp: imediato"
+    assert not lp.elegivel(r | {"meta_created_at": ISO(5 / 60)}, AGORA)  # entrou há 5 min
 
 
 def test_cron_cria_a_lead_da_reentrada_com_o_imovel_da_entrada_e_nao_repete(monkeypatch):
@@ -887,18 +904,6 @@ def test_imovel_da_entrada_vem_de_leads_so_numa_reentrada(monkeypatch):
     monkeypatch.setattr(lp, "get_supabase", lambda: _B())
     assert lp._imovel_da_entrada(_reentrada())["imovel_ref"] == "FH0002"
     assert lp._imovel_da_entrada(_linha())["imovel_ref"] == "FH0001", "1.ª entrada: fica o de `contactos`"
-
-
-def test_paradas_reentrada_ignora_a_despedida_da_conversa_antiga(monkeypatch):
-    """Caso D: a conversa antiga acabou em despedida; a de `_conversa_do(desde=entrada)` já vem vazia e não trava."""
-    monkeypatch.setattr(settings, "lead_respondeu_ego", "1")
-    monkeypatch.setattr(settings, "lead_compra_ego_desde", "2026-10-17T00:00:00+00:00")
-    antigo = ISO(24 * 20)
-    linha = _linha(meta_created_at=ISO(10), template_enviado_em=antigo, respondeu_em=ISO(9), ego_lead_em=None)
-    monkeypatch.setattr(lp, "get_supabase", lambda: _BD([linha]))
-    monkeypatch.setattr(lp, "_conversa_do", lambda tel, desde=None: (AGORA - timedelta(hours=9), ["obrigado, até breve"]) if desde is None else (AGORA - timedelta(hours=9), ["Quero visitar"]))
-    (parada,) = lp._candidatas_paradas(AGORA)
-    assert parada["conversa_parada_resumo"] == "Quero visitar"
 
 
 def test_reentrada_sem_marca_mas_com_resposta_antiga_e_entrada_velha_fica_de_fora():

@@ -23,7 +23,7 @@ from app.notificacoes import notificar
 
 logger = logging.getLogger(__name__)
 
-JANELA_HORAS = 2
+REDE_MINUTOS = 10  # a lead nasce à entrada (`entrada_meta`); passado isto sem lead, o cron cria-a (rede, pedido #17 F4)
 HORA_ABRE, HORA_FECHA = 9, 20  # só o nudge o usa: desde 04/11 o cron cria leads a qualquer hora (a rede do portal, que as criava de noite, vai ser desligada)
 LIMITE_POR_VOLTA = 20
 # Convenção do Miguel nas leads da campanha que pôs à mão a 17/10 (ids da agência 6429, não são segredo), usada pelo
@@ -37,7 +37,6 @@ _MAX_RESPOSTAS_OBS = 900  # do bloco «Respostas da pessoa» (as mais recentes; 
 _PERGUNTA_OBS, _RESPOSTA_OBS = 140, 200  # por pergunta da Matilde e por resposta da pessoa
 IDADE_MAX_PARADA_DIAS = 14  # só se olha para as que entraram há menos tempo (cada uma custa uma consulta por volta)
 IDADE_MAX_REENTRADA_DIAS = 7  # uma pessoa que volta (linha de `contactos` reaproveitada) só conta se a entrada nova for recente
-LEAD_NOVA_MAX_POR_DIA_H = 24  # no máximo uma lead nova por pessoa neste intervalo (a consultora pode voltar a converter)
 JANELA_PARADA_HORAS = 2  # conversa sem mensagens (nem o lembrete) há este tempo: a pessoa já não vai responder (24/11: após 2 h só 14 % voltam, após 4 h 9 %)
 
 _COLUNAS = ("id,nome,telefone,telemovel,email,meta_lead_id,imovel_ref,ad_name,meta_form_name,criado_em,"
@@ -106,42 +105,29 @@ def _imovel_da_entrada(linha: dict) -> dict:
 
 
 def elegivel(linha: dict, agora: datetime) -> bool:
-    """Sem resposta e sem consultor, e (número sem WhatsApp, ou template enviado há mais de 2 h). `nao_contactar_em` não conta: é só do WhatsApp, a lead continua válida para o telefone.
-
-    Só contam as marcas desta entrada, e as 2 h contam desde o último de template e entrada: numa reentrada o template é o
-    da 1.ª vez e a pessoa ainda não teve tempo de escrever."""
-    if any(vale_para_a_entrada(linha, c) for c in ("respondeu_em", "contacto_humano_em", "ego_lead_em")):
+    """Rede da criação à entrada (pedido #17, F4): a lead devia ter nascido no segundo 0 (`entrada_meta`); se passaram `REDE_MINUTOS` e
+    esta entrada ainda não tem lead (eGO em baixo, sem consultora na altura, interruptor desligado), cria-se aqui, tenha a pessoa
+    respondido ou não. Só conta a lead desta entrada, e a pessoa que já falou com um consultor (`contacto_humano_em`) não precisa.
+    `nao_contactar_em` não conta: é só do WhatsApp, a lead continua válida para o telefone."""
+    if any(vale_para_a_entrada(linha, c) for c in ("contacto_humano_em", "ego_lead_em")):
         return False
-    if linha.get("whatsapp_falhou_em"):
-        return True  # quem não tem WhatsApp é quem mais precisa de telefonema: sem esperar
-    template = _dt(linha.get("template_enviado_em"))
-    if not template:
-        return False
-    return max(template, _dt(linha.get("meta_created_at")) or template) <= agora - timedelta(hours=JANELA_HORAS)
+    entrada = _dt(linha.get("meta_created_at"))
+    return bool(entrada) and entrada <= agora - timedelta(minutes=REDE_MINUTOS)
 
 
 def observacao_da_lead(linha: dict, com_imovel: bool, recusou: bool = False, ja_conhecido: bool = False) -> str:
     """Texto do campo OBS da lead no eGO. Sem a conversa."""
-    if linha.get("voltou_a_responder"):  # lead nova: a anterior já foi tratada (convertida, arquivada ou apagada)
-        anterior = f" (oportunidade {linha['oportunidade_anterior']})" if linha.get("oportunidade_anterior") else ""
-        obs = [f"Lead Meta Ads (anúncio {linha['ad_name']})" if linha.get("ad_name") else "Lead Meta Ads",
-               f"voltou a responder à Matilde depois de a lead anterior ser tratada{anterior}.", "Contactar por telefone ou WhatsApp."]
-    elif vale_para_a_entrada(linha, "interesse_real_em"):  # pedido #17: respondeu à Matilde e mostrou interesse (desta entrada: o de outra é de outro imóvel)
+    if vale_para_a_entrada(linha, "interesse_real_em"):  # pedido #17: respondeu à Matilde e mostrou interesse (desta entrada: o de outra é de outro imóvel)
         resumo = " ".join((linha.get("interesse_real_resumo") or "").split())[:_MAX_RESUMO_OBS]
         quando = (f"respondeu à Matilde com interesse real ({linha['interesse_real_motivo']})."
                   if linha.get("interesse_real_motivo") else "respondeu à Matilde com interesse real.")
         obs = [f"Lead Meta Ads (anúncio {linha['ad_name']})" if linha.get("ad_name") else "Lead Meta Ads", quando,
                f"Resumo: {resumo}" if resumo else "", "Contactar por telefone ou WhatsApp."]
         obs = [o for o in obs if o]
-    elif "conversa_parada_resumo" in linha:  # respondeu à Matilde, mas a conversa parou sem sinal de interesse
-        resumo = linha["conversa_parada_resumo"]
-        obs = [f"Lead Meta Ads (anúncio {linha['ad_name']})" if linha.get("ad_name") else "Lead Meta Ads",
-               "respondeu à Matilde mas a conversa parou sem pedido de visita.",
-               f"Disse: {resumo}" if resumo else "", "Contactar por telefone ou WhatsApp."]
-        obs = [o for o in obs if o]
     elif linha.get("acabou_de_entrar"):  # criada à entrada (pedido #17, 27/11): ainda não há conversa
         obs = [f"Lead Meta Ads (anúncio {linha['ad_name']})" if linha.get("ad_name") else "Lead Meta Ads",
-               "acabou de entrar: a Matilde vai contactá-la por WhatsApp (ainda sem conversa)."]
+               "respondeu à Matilde por WhatsApp." if linha.get("respostas_da_pessoa")
+               else "acabou de entrar: a Matilde vai contactá-la por WhatsApp (ainda sem conversa)."]
     else:
         obs = [f"Lead Meta Ads (anúncio {linha['ad_name']})" if linha.get("ad_name") else "Lead Meta Ads",
                "recusou o WhatsApp: contactar por telefone, nunca por WhatsApp." if recusou
@@ -353,20 +339,7 @@ def _candidatas(agora: datetime) -> list[dict]:
         .or_(_sem_marca_ou_reentrada(agora)).gte("meta_created_at", settings.lead_compra_ego_desde)
         .order("meta_created_at").limit(200).execute()
     )
-    return [l for l in resp.data or [] if precisa_de_lead(l, agora) and elegivel(l, agora)][:LIMITE_POR_VOLTA]
-
-
-def _candidatas_interesse(agora: datetime) -> list[dict]:
-    """Compradores Meta marcados com interesse real (pedido #17), **mesmo os que já responderam**. Desligado sem o segredo."""
-    if not settings.lead_interesse_ego:
-        return []
-    resp = (
-        get_supabase().table("contactos").select(_COLUNAS)
-        .not_.is_("meta_lead_id", "null").contains("tipo_contacto", ["comprador"])
-        .not_.is_("interesse_real_em", "null").or_(_sem_marca_ou_reentrada(agora))
-        .gte("meta_created_at", settings.lead_compra_ego_desde).order("interesse_real_em").limit(200).execute()
-    )
-    return [l for l in resp.data or [] if precisa_de_lead(l, agora) and vale_para_a_entrada(l, "interesse_real_em")][:LIMITE_POR_VOLTA]
+    return [l | {"acabou_de_entrar": True} for l in resp.data or [] if precisa_de_lead(l, agora) and elegivel(l, agora)][:LIMITE_POR_VOLTA]
 
 
 def _conversa_do(telefone: str, desde: datetime | None = None) -> tuple[datetime | None, list[str]]:
@@ -387,11 +360,6 @@ def _conversa_do(telefone: str, desde: datetime | None = None) -> tuple[datetime
     textos = [m["content"] for m in linha.get("mensagens") or [] if m.get("role") == "user" and isinstance(m.get("content"), str)
               and not e_mensagem_pre_preenchida(m["content"])]
     return atividade, textos
-
-
-def resumo_da_conversa(textos: list[str]) -> str:
-    """As últimas 3 coisas que a pessoa escreveu, cada uma cortada. Sem a conversa inteira (vai para o OBS do eGO)."""
-    return " | ".join(" ".join(t.split())[:160] for t in [t for t in textos if not e_mensagem_pre_preenchida(t)][-3:] if t.strip())[:_MAX_RESUMO_OBS]
 
 
 # Os anúncios são de venda e muita gente pergunta por arrendamento (4 de 5 conversas a 03/11): o OBS diz-o à consultora.
@@ -500,35 +468,6 @@ def _no_piloto(tel: str) -> bool:
     return modo == "1" or any(s.strip() and tel.endswith(s.strip()) for s in modo.split(","))
 
 
-def _candidatas_paradas(agora: datetime) -> list[dict]:
-    """Compradores Meta que **responderam** à Matilde sem nunca dar sinal de interesse (nem recusar) e deixaram a conversa
-    parada há `JANELA_PARADA_HORAS`. Sem isto ficavam para sempre fora do eGO (26–27/10: 5 de 14 leads). Desligado sem o segredo."""
-    if not settings.lead_respondeu_ego:
-        return []
-    resp = (
-        get_supabase().table("contactos").select(_COLUNAS)
-        .not_.is_("meta_lead_id", "null").contains("tipo_contacto", ["comprador"])
-        .not_.is_("respondeu_em", "null").or_(_sem_marca_ou_reentrada(agora)).is_("nao_contactar_em", "null")
-        .gte("meta_created_at", settings.lead_compra_ego_desde)
-        .gte("meta_created_at", (agora - timedelta(days=IDADE_MAX_PARADA_DIAS)).isoformat())
-        .order("meta_created_at").limit(200).execute()
-    )
-    paradas = []
-    for l in resp.data or []:
-        if (not precisa_de_lead(l, agora) or vale_para_a_entrada(l, "contacto_humano_em") or l.get("nao_contactar_em")
-                or not vale_para_a_entrada(l, "respondeu_em")):
-            continue
-        tel = telefone_da_linha(l)
-        if not tel or not _no_piloto(tel):
-            continue
-        ultima, textos = _conversa_do(tel, _dt(l.get("meta_created_at")))
-        if textos and (e_fecho_da_pessoa(textos[-1]) or any(e_recusa(t) for t in textos[-3:])):
-            continue  # despediu-se («obrigado 🤩», «até breve») ou recusou numa das últimas 3 mensagens («do momento não tenho»)
-        if ultima and ultima <= agora - timedelta(hours=JANELA_PARADA_HORAS):
-            paradas.append(l | {"conversa_parada_resumo": resumo_da_conversa(textos)})
-    return paradas[:LIMITE_POR_VOLTA]
-
-
 def _conversa_depois(telefone: str, entrada: datetime | None, marca: datetime) -> tuple[datetime | None, list[dict]]:
     """Última atividade da conversa deste número e as mensagens **depois de `marca`** (a lead criada), as duas partes, sem a
     mensagem pré-preenchida. Só entram as que têm hora (`timestamp`): sem ela não há como saber se são posteriores."""
@@ -563,35 +502,6 @@ def _ja_tratada_depois(linha: dict) -> bool:
     except Exception:
         logger.exception("Falha a ver o aviso da lead %s", linha.get("id"))
         return True
-
-
-def _recriada_ha_pouco(linha: dict, agora: datetime) -> bool:
-    """Já se criou uma lead nova a esta pessoa nas últimas `LEAD_NOVA_MAX_POR_DIA_H` horas. Falha para sim (não cria)."""
-    try:
-        desde = (agora - timedelta(hours=LEAD_NOVA_MAX_POR_DIA_H)).isoformat()
-        r = (get_supabase().table("agente_sync_log").select("resumo").eq("tipo", "leads_para_ego")
-             .gte("executado_em", desde).limit(200).execute().data) or []
-        return any((x.get("resumo") or {}).get("via") == "respondeu_depois" and str(linha["id"]) in ((x.get("resumo") or {}).get("contactos") or [])
-                   for x in r)
-    except Exception:
-        logger.exception("Falha a ver as leads novas recentes de %s", linha.get("id"))
-        return True
-
-
-def _oportunidade_da_lead(linha: dict) -> str | None:
-    """Ref (`VEN_…`) da oportunidade ativa desta pessoa para este imóvel, procurada na API do eGO por telefone ou email. Melhor
-    esforço: sem ela, o texto diz só que a lead anterior já saiu da caixa. Nunca levanta."""
-    try:
-        tel = (telefone_da_linha(linha) or "")[-9:]
-        email = (linha.get("email") or "").strip().lower()
-        for o in ego_api.oportunidades_ativas():
-            if linha.get("imovel_ref") and _ref_base(o.get("realestateReference")) != _ref_base(linha["imovel_ref"]):
-                continue
-            if (tel and tel in "".join(c for c in (o.get("phone") or "") if c.isdigit())) or (email and (o.get("email") or "").strip().lower() == email):
-                return o.get("name")
-    except Exception:
-        logger.exception("Falha a procurar a oportunidade da lead %s", linha.get("id"))
-    return None
 
 
 def _candidatas_respondeu_depois(agora: datetime) -> list[dict]:
@@ -648,10 +558,10 @@ def _email_respondeu_depois(linha: dict, situacao: str) -> None:
 
 
 def tratar_respondeu_depois(agora: datetime) -> dict:
-    """A lead que criámos já tem conversa nova. Se a lead **continua na caixa**, email à consultora. Se **já não existe ou já foi
-    convertida**, cria-se uma lead nova (regra do utilizador, 23/11), no máximo uma por pessoa e por dia, e só com
-    `LEAD_NOVA_DEPOIS_DESDE` preenchido e conversa posterior a essa data (sem ele só há email). Nunca levanta.
-    Devolve `{"avisadas": n, "criadas": n, "erros": n}`."""
+    """A lead que criámos já tem conversa nova: avisa a consultora por email, uma vez por entrada. Nunca cria uma 2.ª lead (pedido #17,
+    28/11): o que a pessoa disse vai para as observações da lead, ou como nota na oportunidade se já foi promovida
+    (`notas_para_ego`). Antes, com `LEAD_NOVA_DEPOIS_DESDE`, criava-se lead nova quando a anterior já estava convertida. Nunca levanta.
+    Devolve `{"avisadas": n, "criadas": 0, "erros": n}` (`criadas` fica por compatibilidade com `processar`)."""
     contagem = {"avisadas": 0, "criadas": 0, "erros": 0}
     try:
         candidatas = _candidatas_respondeu_depois(agora)
@@ -661,42 +571,20 @@ def tratar_respondeu_depois(agora: datetime) -> dict:
     except Exception:
         logger.exception("Falha a procurar leads que responderam depois de criadas")
         return contagem | {"erros": 1}
-    ativacao = _dt(settings.lead_nova_depois_desde) if settings.lead_nova_depois_desde else None
+    ids = {str(x.get("id")) for x in leads}
     for l in candidatas:
         try:
             l = _imovel_da_entrada(l)
-            ids = {str(x.get("id")) for x in leads}
             na_caixa = str(l.get("ego_lead_id")) in ids or _lead_da_caixa(l, leads) is not None
             if na_caixa:
                 _registar_aviso(l, "Lead já no eGO respondeu depois de criada; consultora avisada por email.")
-                _email_respondeu_depois(l, "A lead continua na caixa de leads do eGO, com o texto de quando foi criada (sem esta conversa): "
-                                           "acrescenta uma nota com o que ela disse.")
-                contagem["avisadas"] += 1
-                continue
-            novas = [m for m in l["_depois"] if ativacao and (_dt(m["timestamp"]) or ativacao) > ativacao]
-            if not ativacao or not novas or _recriada_ha_pouco(l, agora):
-                continue  # sem licença para criar, conversa anterior à ativação, ou já se criou uma hoje: nada
-            if not (l.get("email") or "").strip():
-                logger.warning("Lead %s sem email: não se cria lead nova no eGO (Web API exige)", l["id"])
-                contagem["erros"] += 1
-                continue
-            oportunidade = _oportunidade_da_lead(l)
-            nova = l | {"voltou_a_responder": True, "oportunidade_anterior": oportunidade,
-                        "respostas_da_pessoa": respostas_da_pessoa(l["_depois"]),
-                        "procura_arrendar": procura_arrendar([m["content"] for m in l["_depois"] if m.get("role") == "user"])}
-            tel = telefone_da_linha(nova)
-            ident = _criar_lead(nova, tel, ja_conhecido=True) or _id_da_lead(tel, nova.get("email"))
-            marca = {"ego_lead_em": agora.isoformat()} | ({"ego_lead_id": ident} if ident else {})
-            get_supabase().table("contactos").update(marca).eq("id", l["id"]).execute()
-            registar_marcas("respondeu_depois", agora, [l["id"]], criadas=1, oportunidade=oportunidade)
-            fechar_tarefas_da_lead(l)
-            _email_respondeu_depois(l, "A lead anterior já estava em tratamento"
-                                       + (f" (oportunidade {oportunidade})" if oportunidade else " (já fora da caixa de leads)")
-                                       + ": criou-se uma lead nova no eGO com esta conversa.")
-            contagem["criadas"] += 1
-        except SemConsultora as e:
-            logger.warning("Lead %s não criada: %s", l["id"], e)
-            contagem["erros"] += 1
+                _email_respondeu_depois(l, "A lead continua na caixa de leads do eGO. A Matilde acrescenta o que ela disse às observações da lead "
+                                           "(daqui a uns minutos): lê-as antes de lhe ligar.")
+            else:
+                _registar_aviso(l, "Lead já convertida em oportunidade respondeu depois; consultora avisada por email.")
+                _email_respondeu_depois(l, "A lead já foi promovida a oportunidade. A Matilde acrescenta o que ela disse como nota na oportunidade "
+                                           "(daqui a uns minutos): lê-a antes de lhe ligar.")
+            contagem["avisadas"] += 1
         except Exception:
             logger.exception("Falha a tratar a lead %s que respondeu depois", l.get("id"))
             contagem["erros"] += 1
@@ -791,10 +679,6 @@ def processar(agora: datetime | None = None) -> dict:
     if notas["pendentes"] or notas["erros"]:
         contagem["notas"] = notas
     candidatas = _candidatas(agora)
-    vistas = {l["id"] for l in candidatas}
-    candidatas += [l for l in _candidatas_interesse(agora) if l["id"] not in vistas]
-    vistas = {l["id"] for l in candidatas}
-    candidatas += [l for l in _candidatas_paradas(agora) if l["id"] not in vistas]
     if not candidatas:
         return contagem
     candidatas = [_com_conversa(_imovel_da_entrada(l)) for l in candidatas]
