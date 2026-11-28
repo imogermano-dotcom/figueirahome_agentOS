@@ -461,3 +461,25 @@ def inserir_nota(lead_id: int, texto: str) -> dict:
     if not (isinstance(nota_id, (int, str)) and str(nota_id).isdigit() and int(nota_id) > 0):
         raise EgoApiErro(f"InsertNote {lead_id} não devolveu o id da nota (resposta {d!r})")
     return {"objeto": objeto, "nota_id": int(nota_id)}
+
+
+_MAX_OBS = 3000  # o limite do campo `obs` é desconhecido: acima disto a novidade vai como nota (sempre cabe), nunca se arrisca o `UpdateLead`
+
+
+def escrever_na_lead(lead_id: int, texto: str) -> dict:
+    """Acrescenta `texto` às observações da lead (o que a consultora vê no cartão da lead; 28/11: as notas de uma lead por promover não
+    aparecem no ecrã). Duas exceções, que vão como nota: a lead **já promovida** (o `UpdateLead` numa promovida não está testado; a nota
+    na oportunidade, `objectName` 3, é o caminho que o Miguel viu funcionar) e as observações que ficariam acima de `_MAX_OBS`.
+    Devolve `{objeto: 'obs' | 14 | 3, nota_id: int | None}`. O `UpdateLead` substitui a lead: usa-se `atualizar_lead` (corpo completo,
+    confirma lendo e recusa se mudar mais do que as observações)."""
+    if not (texto or "").strip():
+        raise EgoApiErro("Texto vazio")
+    lead = _pedido("GET", "/lead/Lead/GetLead", params={"leadId": lead_id})
+    if not isinstance(lead, dict) or lead.get("upgradeUserID"):
+        return inserir_nota(lead_id, texto)
+    atual = (lead.get("obs") or "").rstrip()
+    novo = f"{atual}\n{texto.strip()}" if atual else texto.strip()
+    if len(novo) > _MAX_OBS:
+        return inserir_nota(lead_id, texto)
+    atualizar_lead(lead_id, observation=novo)
+    return {"objeto": "obs", "nota_id": None}

@@ -74,5 +74,47 @@ def test_nota_vazia_nao_chega_ao_eGO(monkeypatch, texto):
         ego_api.inserir_nota(1, texto)
 
 
+# ── escrever_na_lead: observações da lead (as notas de uma lead por promover não se veem no ecrã, 28/11) ─────────────────────────
+
+
+def _obs(monkeypatch, lead):
+    chamadas = {"atualizar": [], "nota": []}
+    monkeypatch.setattr(ego_api, "_pedido", lambda metodo, caminho, **kw: lead)
+    monkeypatch.setattr(ego_api, "atualizar_lead", lambda lead_id, **m: chamadas["atualizar"].append((lead_id, m)) or {})
+    monkeypatch.setattr(ego_api, "inserir_nota", lambda lead_id, texto: chamadas["nota"].append((lead_id, texto)) or {"objeto": 14, "nota_id": 5})
+    return chamadas
+
+
+def test_lead_por_promover_acrescenta_as_observacoes(monkeypatch):
+    c = _obs(monkeypatch, {"id": 7, "obs": "Lead Meta Ads (anúncio X) acabou de entrar.  ", "upgradeUserID": None})
+    assert ego_api.escrever_na_lead(7, "  [Matilde 28/11 15:00] A pessoa respondeu.  ") == {"objeto": "obs", "nota_id": None}
+    assert c["atualizar"] == [(7, {"observation": "Lead Meta Ads (anúncio X) acabou de entrar.\n[Matilde 28/11 15:00] A pessoa respondeu."})]
+    assert c["nota"] == []
+
+
+def test_observacoes_vazias_nao_comecam_com_quebra_de_linha(monkeypatch):
+    c = _obs(monkeypatch, {"id": 7, "obs": None, "upgradeUserID": None})
+    ego_api.escrever_na_lead(7, "x")
+    assert c["atualizar"] == [(7, {"observation": "x"})]
+
+
+def test_lead_promovida_vai_como_nota_na_oportunidade_e_nao_toca_nas_observacoes(monkeypatch):
+    c = _obs(monkeypatch, {"id": 7, "obs": "texto", "upgradeUserID": 51779})
+    assert ego_api.escrever_na_lead(7, "x") == {"objeto": 14, "nota_id": 5}
+    assert c["atualizar"] == [] and c["nota"] == [(7, "x")]
+
+
+def test_observacoes_que_passariam_do_limite_vao_como_nota(monkeypatch):
+    c = _obs(monkeypatch, {"id": 7, "obs": "a" * (ego_api._MAX_OBS - 5), "upgradeUserID": None})
+    ego_api.escrever_na_lead(7, "uma novidade comprida")
+    assert c["atualizar"] == [] and len(c["nota"]) == 1
+
+
+def test_escrever_na_lead_texto_vazio_levanta(monkeypatch):
+    monkeypatch.setattr(ego_api, "_pedido", lambda *a, **k: pytest.fail("não devia ler a lead"))
+    with pytest.raises(ego_api.EgoApiErro):
+        ego_api.escrever_na_lead(7, "  ")
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

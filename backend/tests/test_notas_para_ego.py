@@ -69,9 +69,9 @@ def _preparar(monkeypatch, bd, *, ligado=True, escrever=None, conversa=None):
 
     def _escrever(lead_id, texto):
         escritas.append((lead_id, texto))
-        return {"objeto": 14, "nota_id": 900 + len(escritas)}
+        return {"objeto": "obs", "nota_id": None}
 
-    monkeypatch.setattr(ego_api, "inserir_nota", escrever or _escrever)
+    monkeypatch.setattr(ego_api, "escrever_na_lead", escrever or _escrever)
     atividade, mensagens = conversa if conversa is not None else (AGORA - timedelta(hours=1), [
         {"role": "assistant", "content": "Qual o orçamento?"}, {"role": "user", "content": "Cerca de 200 mil"}])
     monkeypatch.setattr(lpe, "_conversa_do", lambda *a, **k: (atividade, []))
@@ -113,17 +113,17 @@ def test_quem_recusou_nao_leva_a_nota_do_lembrete():
 # ── texto ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def test_textos_levam_a_assinatura_e_so_o_que_se_apurou():
+def test_textos_levam_a_hora_de_lisboa_e_so_o_que_se_apurou():
     msgs = [{"role": "user", "content": "Gostaria de ver a casa"}, {"role": "assistant", "content": "Qual o orçamento?"},
             {"role": "user", "content": "200 mil"}]
-    t = np_.texto_da_nota("respondeu", _linha(), msgs)
-    assert "Pediu: Gostaria de ver a casa" in t and "200 mil" in t and t.endswith("— registado pelo agentOS (Matilde)")
-    i = np_.texto_da_nota("interesse_real", _linha(interesse_real_motivo="pediu visita", interesse_real_resumo="quer  visita\nsábado"), [])
-    assert i.startswith("Interesse real (pediu visita). Resumo: quer visita sábado")
-    recusa = np_.texto_da_nota("recusa", _linha(), [])
+    t = np_.texto_da_nota("respondeu", _linha(), msgs, AGORA)
+    assert t.startswith("[Matilde 28/11 15:00] ") and "Pediu: Gostaria de ver a casa" in t and "200 mil" in t
+    i = np_.texto_da_nota("interesse_real", _linha(interesse_real_motivo="pediu visita", interesse_real_resumo="quer  visita\nsábado"), [], AGORA)
+    assert i.endswith("Interesse real (pediu visita). Resumo: quer visita sábado")
+    recusa = np_.texto_da_nota("recusa", _linha(), [], AGORA)
     assert "descarta" in recusa and "nada foi apagado" in recusa
-    assert "Ainda está interessado" in np_.texto_da_nota("sem_resposta_lembrete", _linha(), [])
-    assert len(np_.texto_da_nota("respondeu", _linha(), [{"role": "user", "content": "x" * 5000}])) <= np_._MAX_NOTA + 60
+    assert "Ainda está interessado" in np_.texto_da_nota("sem_resposta_lembrete", _linha(), [], AGORA)
+    assert len(np_.texto_da_nota("respondeu", _linha(), [{"role": "user", "content": "x" * 5000}], AGORA)) <= np_._MAX_NOTA + 60
 
 
 # ── a volta ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ def test_ligado_escreve_cada_evento_na_ordem_e_regista(monkeypatch):
     r = np_.notas_para_ego(AGORA)
     assert (r["pendentes"], r["escritas"], r["erros"]) == (2, 2, 0)
     assert [e[0] for e in escritas] == [555, 555] and "respondeu" in escritas[0][1] and "Interesse real" in escritas[1][1]
-    assert [(x["resumo"]["evento"], x["resumo"]["lead_id"], x["resumo"]["nota_id"]) for x in bd.logs] == [("respondeu", 555, 901), ("interesse_real", 555, 902)]
+    assert [(x["resumo"]["evento"], x["resumo"]["lead_id"], x["resumo"]["onde"]) for x in bd.logs] == [("respondeu", 555, "obs"), ("interesse_real", 555, "obs")]
     assert all(x["tipo"] == "ego_nota" and x["resumo"]["meta_lead_id"] == "m1" for x in bd.logs)
 
 

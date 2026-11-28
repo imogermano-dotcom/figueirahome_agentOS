@@ -1,13 +1,15 @@
-"""A conversa da Matilde como nota na lead do eGO (pedido #17, fase 3; `docs/fases/lead-meta-a-entrada-plano.md`).
+"""A conversa da Matilde na lead do eGO (pedido #17, fase 3; `docs/fases/lead-meta-a-entrada-plano.md`).
 
 A lead Meta já nasce no eGO à entrada. O que a pessoa faz depois (responde, mostra interesse, recusa, não responde ao lembrete)
-acrescenta-se como **nota** na mesma lead (ou na oportunidade, se já foi promovida: `ego_api.inserir_nota`), nunca como 2.ª lead.
+acrescenta-se às **observações** da mesma lead (`ego_api.escrever_na_lead`; as notas de uma lead por promover não se veem no ecrã do eGO,
+28/11) ou, se já foi promovida, como nota na oportunidade. Nunca como 2.ª lead.
 Corre no cron `leads-compra-para-ego` (10 em 10 min), sem tocar no motor da conversa. Uma nota por evento e por entrada; o que já
 foi escrito fica em `agente_sync_log` (`tipo='ego_nota'`), sem coluna nova. `LEAD_NOTAS_EGO` vazio = só conta, não escreve nem regista.
 """
 
 import logging
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from app.agents.broker.guards import vale_para_a_entrada
 from app.config import settings
@@ -22,7 +24,6 @@ JANELA_LEMBRETE_HORAS = 2  # lembrete sem resposta há este tempo: a pessoa já 
 MARGEM_LEMBRETE = timedelta(minutes=10)  # o próprio lembrete atualiza a conversa: só conta atividade depois dele
 LIMITE_POR_VOLTA = 20
 _MAX_NOTA = 900
-_ASSINATURA = "— registado pelo agentOS (Matilde)"
 _COLUNAS = ("id,nome,telefone,telemovel,email,meta_lead_id,imovel_ref,meta_created_at,respondeu_em,interesse_real_em,interesse_real_motivo,"
             "interesse_real_resumo,nao_contactar_em,follow_up_em,ego_lead_em,ego_lead_id")
 
@@ -45,7 +46,7 @@ def eventos_da_linha(linha: dict, atividade: datetime | None, agora: datetime) -
     return eventos
 
 
-def texto_da_nota(evento: str, linha: dict, mensagens: list[dict]) -> str:
+def texto_da_nota(evento: str, linha: dict, mensagens: list[dict], agora: datetime) -> str:
     """Texto da nota, só com o que a pessoa escreveu (cortado, sem IA) e o que ficou apurado. Sem dados pessoais além do que a lead já tem."""
     if evento == "respondeu":
         corpo = "A pessoa respondeu à Matilde (WhatsApp)."
@@ -61,7 +62,7 @@ def texto_da_nota(evento: str, linha: dict, mensagens: list[dict]) -> str:
                  "A consultora decide se descarta a lead; nada foi apagado.")
     else:
         corpo = "A pessoa não respondeu ao lembrete da Matilde («Ainda está interessado?»). Contactar por telefone."
-    return f"{corpo[:_MAX_NOTA]} {_ASSINATURA}"
+    return f"[Matilde {agora.astimezone(ZoneInfo('Europe/Lisbon')).strftime('%d/%m %H:%M')}] {corpo[:_MAX_NOTA]}"
 
 
 def _candidatas(agora: datetime) -> list[dict]:
@@ -88,7 +89,7 @@ def _registar(linha: dict, evento: str, resultado: dict, agora: datetime) -> Non
     try:
         get_supabase().table("agente_sync_log").insert({"tipo": "ego_nota", "origem": "cron", "resumo": {
             "meta_lead_id": linha["meta_lead_id"], "contacto_id": str(linha["id"]), "evento": evento,
-            "lead_id": linha["ego_lead_id"], "objeto": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat()}}).execute()
+            "lead_id": linha["ego_lead_id"], "onde": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat()}}).execute()
     except Exception:
         logger.exception("Nota %s da lead %s escrita no eGO mas por registar: pode repetir-se", evento, linha.get("id"))
 
@@ -116,7 +117,7 @@ def notas_para_ego(agora: datetime | None = None) -> dict:
                 if not ligado or contagem["escritas"] + contagem["erros"] >= LIMITE_POR_VOLTA:
                     continue
                 try:
-                    r = ego_api.inserir_nota(int(linha["ego_lead_id"]), texto_da_nota(evento, linha, mensagens))
+                    r = ego_api.escrever_na_lead(int(linha["ego_lead_id"]), texto_da_nota(evento, linha, mensagens, agora))
                 except Exception:
                     logger.exception("Falha a escrever a nota %s da lead %s no eGO", evento, linha.get("id"))
                     contagem["erros"] += 1
