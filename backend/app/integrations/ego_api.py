@@ -430,6 +430,7 @@ def inserir_lead(corpo: dict) -> int | None:
 
 
 _OBJETO_LEAD, _OBJETO_OPORTUNIDADE = 14, 3
+_TIPO_NOTA_WHATSAPP = 84  # `historicTypeId` é obrigatório (> 0: o eGO responde 400 sem ele, teste de 28/11); 84 = «WhatsApp» em `ListNoteType`
 
 
 def objeto_da_lead(lead_id: int) -> int:
@@ -448,7 +449,8 @@ def inserir_nota(lead_id: int, texto: str) -> dict:
     with httpx.Client(timeout=30, headers={"User-Agent": _UA}) as c:
         s = _sessao_valida(c)
         corpo = {"objectId": lead_id, "objectName": objeto, "description": texto.strip(),
-                 "securityUserId": s["security_user_id"], "applicationId": s["application_id"]}
+                 "securityUserId": s["security_user_id"], "applicationId": s["application_id"],
+                 "historicTypeId": _TIPO_NOTA_WHATSAPP}
         r = c.post(f"{settings.egoapi_base_url}/note/Note/InsertNote", params={"applicationId": s["application_id"]},
                    json=corpo, headers={"Authorization": f"Bearer {s['token']}"})
         if r.status_code == 401:

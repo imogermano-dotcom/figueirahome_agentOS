@@ -44,7 +44,7 @@ def test_lead_ainda_nao_promovida_escreve_com_objeto_14(monkeypatch):
     assert r == {"objeto": 14, "nota_id": 777}
     url, params, corpo = c.posts[0]
     assert url.endswith("/note/Note/InsertNote") and params == {"applicationId": 6429}
-    assert corpo == {"objectId": 61054906, "objectName": 14, "description": "A pessoa respondeu.", "securityUserId": 92411, "applicationId": 6429}
+    assert corpo == {"objectId": 61054906, "objectName": 14, "description": "A pessoa respondeu.", "securityUserId": 92411, "applicationId": 6429, "historicTypeId": 84}
 
 
 def test_lead_promovida_escreve_na_oportunidade_com_o_mesmo_id(monkeypatch):
