@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     lead_compra_ego_desde: str = ""
     # Pedido #17 (27/11): o n8n cria a lead no eGO à entrada (`POST /api/leads/meta/{id}/entrada`). Vazio = o endpoint não faz nada.
     lead_entrada_ego: str = ""
+    # Pedido #17, fase 3: a conversa entra como nota na lead/oportunidade do eGO (`notas_para_ego`, cron de 10 em 10 min). Vazio = só conta (dry-run).
+    lead_notas_ego: str = ""
     # Pedido #17: quem responde à Matilde com interesse real também vira lead no eGO. Vazio = desligado (nada se marca).
     lead_interesse_ego: str = ""
     # Compradores Meta que responderam à Matilde e deixaram a conversa parada: criar a lead no eGO (vazio = desligado).

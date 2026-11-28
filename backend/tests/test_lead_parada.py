@@ -28,6 +28,8 @@ def _conversa(monkeypatch, horas_parada, textos=("Gostaria de ir ver a casa", "O
 
 def _ligado(monkeypatch, ligado=True):
     monkeypatch.setattr(settings, "lead_respondeu_ego", "1" if ligado else "")
+    # o passo das notas (F3) tem os seus testes; aqui a BD falsa devolve a mesma linha a qualquer consulta e confundia-o
+    monkeypatch.setattr("app.notas_para_ego.notas_para_ego", lambda agora=None: {"pendentes": 0, "erros": 0})
 
 
 def test_conversa_parada_ha_mais_de_4h_cria_a_lead_com_o_que_a_pessoa_disse(monkeypatch):

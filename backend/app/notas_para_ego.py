@@ -1,0 +1,129 @@
+"""A conversa da Matilde como nota na lead do eGO (pedido #17, fase 3; `docs/fases/lead-meta-a-entrada-plano.md`).
+
+A lead Meta já nasce no eGO à entrada. O que a pessoa faz depois (responde, mostra interesse, recusa, não responde ao lembrete)
+acrescenta-se como **nota** na mesma lead (ou na oportunidade, se já foi promovida: `ego_api.inserir_nota`), nunca como 2.ª lead.
+Corre no cron `leads-compra-para-ego` (10 em 10 min), sem tocar no motor da conversa. Uma nota por evento e por entrada; o que já
+foi escrito fica em `agente_sync_log` (`tipo='ego_nota'`), sem coluna nova. `LEAD_NOTAS_EGO` vazio = só conta, não escreve nem regista.
+"""
+
+import logging
+from datetime import datetime, timedelta, timezone
+
+from app.agents.broker.guards import vale_para_a_entrada
+from app.config import settings
+from app.db.supabase_client import get_supabase
+from app.integrations import ego_api
+from app import leads_para_ego as lpe
+
+logger = logging.getLogger(__name__)
+
+IDADE_MAX_DIAS = 14  # só entradas recentes (cada uma custa uma consulta à conversa por volta)
+JANELA_LEMBRETE_HORAS = 2  # lembrete sem resposta há este tempo: a pessoa já não vai responder (como `JANELA_PARADA_HORAS`)
+MARGEM_LEMBRETE = timedelta(minutes=10)  # o próprio lembrete atualiza a conversa: só conta atividade depois dele
+LIMITE_POR_VOLTA = 20
+_MAX_NOTA = 900
+_ASSINATURA = "— registado pelo agentOS (Matilde)"
+_COLUNAS = ("id,nome,telefone,telemovel,email,meta_lead_id,imovel_ref,meta_created_at,respondeu_em,interesse_real_em,interesse_real_motivo,"
+            "interesse_real_resumo,nao_contactar_em,follow_up_em,ego_lead_em,ego_lead_id")
+
+
+def eventos_da_linha(linha: dict, atividade: datetime | None, agora: datetime) -> list[str]:
+    """Eventos desta entrada que merecem nota, por ordem. `atividade` = última atividade da conversa (só interessa com lembrete).
+    Quem recusou não leva a nota do lembrete: a de recusa já diz tudo."""
+    eventos = []
+    if vale_para_a_entrada(linha, "respondeu_em"):
+        eventos.append("respondeu")
+    if vale_para_a_entrada(linha, "interesse_real_em"):
+        eventos.append("interesse_real")
+    recusou = vale_para_a_entrada(linha, "nao_contactar_em")
+    if recusou:
+        eventos.append("recusa")
+    lembrete = lpe._dt(linha.get("follow_up_em")) if vale_para_a_entrada(linha, "follow_up_em") else None
+    if (lembrete and not recusou and lembrete <= agora - timedelta(hours=JANELA_LEMBRETE_HORAS)
+            and (atividade is None or atividade <= lembrete + MARGEM_LEMBRETE)):
+        eventos.append("sem_resposta_lembrete")
+    return eventos
+
+
+def texto_da_nota(evento: str, linha: dict, mensagens: list[dict]) -> str:
+    """Texto da nota, só com o que a pessoa escreveu (cortado, sem IA) e o que ficou apurado. Sem dados pessoais além do que a lead já tem."""
+    if evento == "respondeu":
+        corpo = "A pessoa respondeu à Matilde (WhatsApp)."
+        if resposta := lpe.respostas_da_pessoa(mensagens):
+            corpo += f" {resposta}"
+    elif evento == "interesse_real":
+        motivo = linha.get("interesse_real_motivo")
+        corpo = f"Interesse real ({motivo})." if motivo else "Interesse real."
+        if resumo := " ".join((linha.get("interesse_real_resumo") or "").split())[:lpe._MAX_RESUMO_OBS]:
+            corpo += f" Resumo: {resumo}"
+    elif evento == "recusa":
+        corpo = ("A pessoa disse que não tem interesse ou pediu para não ser contactada pela Matilde. "
+                 "A consultora decide se descarta a lead; nada foi apagado.")
+    else:
+        corpo = "A pessoa não respondeu ao lembrete da Matilde («Ainda está interessado?»). Contactar por telefone."
+    return f"{corpo[:_MAX_NOTA]} {_ASSINATURA}"
+
+
+def _candidatas(agora: datetime) -> list[dict]:
+    resp = (
+        get_supabase().table("contactos").select(_COLUNAS)
+        .not_.is_("meta_lead_id", "null").not_.is_("ego_lead_id", "null").contains("tipo_contacto", ["comprador"])
+        .gte("meta_created_at", settings.lead_compra_ego_desde)
+        .gte("meta_created_at", (agora - timedelta(days=IDADE_MAX_DIAS)).isoformat())
+        .order("meta_created_at").limit(200).execute()
+    )
+    return [l for l in resp.data or [] if vale_para_a_entrada(l, "ego_lead_em")]
+
+
+def _ja_escritas(ids: list[str]) -> set[tuple[str, str]]:
+    if not ids:
+        return set()
+    r = (get_supabase().table("agente_sync_log").select("resumo").eq("tipo", "ego_nota")
+         .in_("resumo->>meta_lead_id", ids).limit(1000).execute().data or [])
+    return {(x["resumo"].get("meta_lead_id"), x["resumo"].get("evento")) for x in r}
+
+
+def _registar(linha: dict, evento: str, resultado: dict, agora: datetime) -> None:
+    """Sem este registo a nota repetia-se na volta seguinte. Se falhar, só se regista o aviso (a nota já está no eGO)."""
+    try:
+        get_supabase().table("agente_sync_log").insert({"tipo": "ego_nota", "origem": "cron", "resumo": {
+            "meta_lead_id": linha["meta_lead_id"], "contacto_id": str(linha["id"]), "evento": evento,
+            "lead_id": linha["ego_lead_id"], "objeto": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat()}}).execute()
+    except Exception:
+        logger.exception("Nota %s da lead %s escrita no eGO mas por registar: pode repetir-se", evento, linha.get("id"))
+
+
+def notas_para_ego(agora: datetime | None = None) -> dict:
+    """Uma volta. Falha do eGO deixa o evento por registar (a próxima volta repete). Nunca levanta."""
+    agora = agora or datetime.now(timezone.utc)
+    ligado = bool(settings.lead_notas_ego)
+    contagem = {"ligado": ligado, "pendentes": 0, "escritas": 0, "erros": 0}
+    if not settings.lead_compra_ego_desde:
+        return contagem
+    try:
+        candidatas = _candidatas(agora)
+        feitas = _ja_escritas([l["meta_lead_id"] for l in candidatas])
+        for linha in candidatas:
+            tel = lpe.telefone_da_linha(linha)
+            mensagens, atividade = [], None
+            if tel and (linha.get("respondeu_em") or linha.get("follow_up_em")):
+                atividade = lpe._conversa_do(tel, lpe._dt(linha.get("meta_created_at")))[0]
+                mensagens = lpe._mensagens_do(tel, lpe._dt(linha.get("meta_created_at")))
+            for evento in eventos_da_linha(linha, atividade, agora):
+                if (linha["meta_lead_id"], evento) in feitas:
+                    continue
+                contagem["pendentes"] += 1
+                if not ligado or contagem["escritas"] + contagem["erros"] >= LIMITE_POR_VOLTA:
+                    continue
+                try:
+                    r = ego_api.inserir_nota(int(linha["ego_lead_id"]), texto_da_nota(evento, linha, mensagens))
+                except Exception:
+                    logger.exception("Falha a escrever a nota %s da lead %s no eGO", evento, linha.get("id"))
+                    contagem["erros"] += 1
+                    break  # os eventos seguintes desta lead esperam: as notas seguem a ordem em que aconteceram
+                _registar(linha, evento, r, agora)
+                contagem["escritas"] += 1
+    except Exception:
+        logger.exception("Falha na volta das notas para o eGO")
+        contagem["erros"] += 1
+    return contagem

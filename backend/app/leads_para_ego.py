@@ -786,6 +786,10 @@ def processar(agora: datetime | None = None) -> dict:
     depois = tratar_respondeu_depois(agora)
     if depois["avisadas"] or depois["criadas"] or depois["erros"]:
         contagem["respondeu_depois"] = depois
+    from app.notas_para_ego import notas_para_ego  # import aqui: o módulo usa este (ciclo)
+    notas = notas_para_ego(agora)  # pedido #17 F3: a conversa como nota nas leads já criadas; nunca levanta
+    if notas["pendentes"] or notas["erros"]:
+        contagem["notas"] = notas
     candidatas = _candidatas(agora)
     vistas = {l["id"] for l in candidatas}
     candidatas += [l for l in _candidatas_interesse(agora) if l["id"] not in vistas]
