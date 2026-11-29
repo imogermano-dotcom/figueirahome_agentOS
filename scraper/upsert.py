@@ -11,6 +11,7 @@ Regras da doc (`PIPELINE_SYNC_EGO_SUPABASE_DEV.md` §6/§7), replicadas aqui:
   RPC `bulk_update_prefs`, que por sua vez só aplica se `pref_extraido_em
   IS NULL` (protege extração por IA já feita).
 """
+import html
 import logging
 import os
 import re
@@ -99,11 +100,12 @@ _SUFIXO_PORTAL = "registado no portal figueira home por"
 
 
 def _chave_nota(ref: str, dia: str, texto: str | None) -> tuple[str, str, str]:
-    t = re.sub(r"\s+", " ", texto or "").strip().lower()
+    t = re.sub(r"\s+", " ", html.unescape(texto or "")).strip().lower()
     i = t.find(_SUFIXO_PORTAL)
     if i >= 0:  # sem o sufixo, senão uma nota curta leva-o para dentro dos 40 caracteres e nunca bate
         t = t[:i].rstrip(" —–-")
-    return ref, dia, t[:40]
+    # sem espaços: o relatório traz `&nbsp;` onde a API não tem nada (5 casos a 27–28/11, pedido #28)
+    return ref, dia, re.sub(r"\s+", "", t)[:40]
 
 
 def _dia_da_nota(nota: dict) -> str:
@@ -114,18 +116,22 @@ def _dia_da_nota(nota: dict) -> str:
 
 
 def _sem_notas_do_portal(supabase, notas: list[dict], saltar: bool) -> tuple[list[dict], dict]:
-    """Tira as notas do relatório que repetem uma linha do portal. `saltar` falso (DEDUP_NOTAS_PORTAL vazio) só conta
-    (`saltaria`). Uma falha na procura deixa as notas como estão: nunca se perde uma nota por isto."""
+    """Tira as notas do relatório que repetem uma linha já gravada pela API (`nota_ego_id`): as do portal (com o sufixo) e
+    as normais (28/11: 8 duplicadas, a API grava de hora a hora e o relatório das 03:38 trazia a 2.ª cópia).
+    `saltar` falso (DEDUP_NOTAS_PORTAL vazio) só conta (`saltaria`). Uma falha na procura deixa as notas como estão:
+    nunca se perde uma nota por isto."""
     r = {"saltadas": 0, "saltaria": 0, "erros_procura": 0}
-    do_portal = [n for n in notas if n.get("oportunidade_ref") and _SUFIXO_PORTAL in (n.get("nota_texto") or "").lower()]
+    do_portal = [n for n in notas if n.get("oportunidade_ref")]
     if not do_portal:
         return notas, {}
     refs = sorted({n["oportunidade_ref"] for n in do_portal})
+    desde = min((d for d in (_dia_da_nota(n) for n in do_portal) if d), default="")  # menos linhas por pedido (teto de 1000)
     ja: set = set()
     for i in range(0, len(refs), _LOTE_LINKS):
         try:
-            linhas = (supabase.table("notas").select("oportunidade_ref,nota_data_iso,nota_texto")
-                      .in_("oportunidade_ref", refs[i:i + _LOTE_LINKS]).not_.is_("nota_ego_id", "null").limit(1000).execute().data or [])
+            q = (supabase.table("notas").select("oportunidade_ref,nota_data_iso,nota_texto")
+                 .in_("oportunidade_ref", refs[i:i + _LOTE_LINKS]).not_.is_("nota_ego_id", "null"))
+            linhas = (q.gte("nota_data_iso", desde) if desde else q).limit(1000).execute().data or []
         except Exception as e:  # só o código: a mensagem pode trazer texto de notas
             logger.warning("notas do portal: procura falhou (%s)", getattr(e, "code", type(e).__name__))
             r["erros_procura"] += 1
@@ -718,6 +724,10 @@ def demo() -> None:
         def is_(self, *_):
             return self
 
+        def gte(self, _col, dia):
+            self.desde = dia
+            return self
+
         def limit(self, _):
             return self
 
@@ -735,17 +745,25 @@ def demo() -> None:
         {"oportunidade_ref": "A", "nota_data_iso": "2026-11-25", "nota_texto": "Outra nota do portal" + suf},          # não existe no portal: grava
         {"oportunidade_ref": "A", "nota_data_iso": "2026-11-24", "nota_texto": "Ligar amanhã ao proprietário" + suf},   # outro dia: grava
         {"oportunidade_ref": "B", "nota_data_iso": "2026-11-25", "nota_texto": "Ligar amanhã ao proprietário" + suf},   # outra oportunidade: grava
-        {"oportunidade_ref": "A", "nota_data_iso": "2026-11-25", "nota_texto": "Ligar amanhã ao proprietário"},         # sem sufixo: nem se procura
+        {"oportunidade_ref": "A", "nota_data_iso": "2026-11-25", "nota_texto": "Ligar amanhã ao proprietário"},         # sem sufixo: repete na mesma
     ]
     bd = _N(portal)
     fora, r = _sem_notas_do_portal(bd, notas, saltar=True)
-    assert r == {"saltadas": 2} and len(fora) == 4 and notas[0] not in fora and notas[1] not in fora, (r, len(fora))
+    assert r == {"saltadas": 3} and len(fora) == 3 and notas[0] not in fora and notas[1] not in fora and notas[5] not in fora, (r, len(fora))
+    assert bd.desde == "2026-11-24", "só procura desde o dia mais antigo do lote"
     fora, r = _sem_notas_do_portal(_N(portal), notas, saltar=False)
-    assert r == {"saltaria": 2} and fora == notas, "interruptor desligado: só conta"
+    assert r == {"saltaria": 3} and fora == notas, "interruptor desligado: só conta"
     fora, r = _sem_notas_do_portal(_N(portal, falha=True), notas, saltar=True)
     assert r == {"erros_procura": 1} and fora == notas, "a procura falhou: grava tudo como hoje"
-    bd = _N(portal)
-    assert _sem_notas_do_portal(bd, [notas[5]], saltar=True) == ([notas[5]], {}) and bd.pedidos == 0, "sem sufixo não consulta"
+
+    # Notas normais (28/11): o relatório traz `&nbsp;` onde a API não tem nada; não se perde a que não existe na API
+    api = [{"oportunidade_ref": "C", "nota_data_iso": "2026-11-27", "nota_texto": "Cliente pediu nova visita ao imóvel"}]
+    rel = [
+        {"oportunidade_ref": "C", "nota_data_iso": "2026-11-27", "nota_texto": "Cliente pediu&nbsp;nova visita ao imóvel&nbsp;"},  # repete a da API
+        {"oportunidade_ref": "C", "nota_data_iso": "2026-11-27", "nota_texto": "Proprietário aceita baixar o preço"},            # só no relatório: grava
+    ]
+    fora, r = _sem_notas_do_portal(_N(api), rel, saltar=True)
+    assert r == {"saltadas": 1} and fora == [rel[1]], (r, fora)
 
     print("upsert OK")
 
