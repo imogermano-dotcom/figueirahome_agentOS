@@ -16,16 +16,17 @@ O resumo **depende** da regra: sem ela, o resumo podia mostrar a um consultor o 
 - **Notas:** 106 960, com **129 autores distintos**; 9 autores são só iniciais (2 648 notas) e 5 862 notas não têm autor. As notas novas da API trazem o nome completo.
 - **Tarefas:** `tarefa_responsavel`, `tarefa_due_iso`, `tarefa_status` (`pendente`/`concluida`); 2 052 pendentes, todas batem com o eGO (fechadas as legadas a 23–24/11, pedido #8, o que evita falsos «em atraso»).
 - **Ligação ao contacto:** `contacto_id` em oportunidades, notas e tarefas (cobertura ~81–84 %), com telefone e email como alternativa.
-- **Não existe** a tabela `atribuicoes` nem um mapa de consultores.
+- **Não existe** a tabela `atribuicoes`; o mapa de consultores vem da API em cada uso (ver F1).
 - **Cuidados com os autores:** (1) as notas que a Matilde escreve no eGO (observações, notas na oportunidade) e as do portal («— registado no portal Figueira Home por …») saem com o utilizador da API como autor, **não são interação de um consultor** (as do portal trazem o autor real no sufixo; a confirmar na F1); (2) o relatório e a API não escrevem o autor da mesma forma («AS» contra o nome completo).
 
 ## Desenho
 
 ### F1 — Autores normalizados (a parte do #26 de que a regra precisa)
-- Tabela `consultores` (migration, **corre o utilizador**): `id`, `nome`, `ego_person_id`, `aliases text[]` (iniciais e variantes). Fica na base porque os nomes não podem estar no repo. Povoada a partir da `ListEmployees` da API do eGO, com as iniciais derivadas do nome.
-- Função `autor_normalizado(texto) -> consultor_id | None` (sem I/O: recebe o mapa). **Não se reescreve `notas.nota_autor`**: a normalização faz-se na leitura.
-- Ficam por listar os casos que não resolvem (iniciais ambíguas, autor vazio, autor que é o utilizador da API) para decisão do Miguel; nunca se adivinha.
-- Filtro do que **não é interação de consultor**: autor = utilizador da API (Matilde, `InsertNote` do portal, sufixo do portal sem autor real), nota que começa por `[Matilde `.
+- **Sem migration nem tabela (decidido a 29/11 depois de ler os dados):** o mapa vem da `ego_api.utilizadores()` (`ListEmployees`, 15 utilizadores) em cada uso, com as iniciais derivadas do nome. Nada se guarda, por isso não há nomes novos em lado nenhum e nada fica desatualizado.
+- `backend/app/autores.py` (sem I/O): `mapa_de_autores`, `autor_normalizado(texto, mapa)` e `e_interacao_de_consultor`. Nome completo e iniciais dão a mesma identidade; iniciais de duas pessoas ficam `?xx` (nunca se adivinha); quem já saiu do eGO fica com o nome da nota. **Não se reescreve `notas.nota_autor`**: normaliza-se na leitura.
+- **Feito e testado (22 testes, nomes inventados).** Aplicado às notas reais (só leitura): 129 autores → 122 identidades; 99 651 notas (93 %) são de um utilizador atual; 1 436 notas de 110 autores não estão na lista (quem saiu e uns textos soltos, incluindo as iniciais sem candidato); 11 notas com iniciais ambíguas; 5 862 sem autor, que não contam.
+- Não conta como interação de consultor: nota sem autor, `[Matilde …]`, e o que o utilizador da API escreve (só 9 notas, 7 delas da Matilde). As 97 notas do portal com o sufixo não têm o utilizador da API como autor; **a confirmar com o Miguel** se esse autor é a pessoa que escreveu.
+- Por listar ao Miguel: as iniciais ambíguas (11 notas) e a de 2 letras sem nenhum utilizador (187 notas).
 
 ### F2 — A regra (função pura, com os casos do Miguel)
 `historico_partilhado(consultor_b, interacoes, tarefas, agora) -> {"partilhado": bool, "protegido_por": [consultor_id], "motivo": str}`:
@@ -65,7 +66,7 @@ Não se apaga nem se reescreve nada em `notas`/`tarefas`/`oportunidades`. Nada �
 4. **Autores por resolver (F1):** lista de iniciais ambíguas e notas sem autor, para ele dizer quem são.
 
 ## Passos (cada um com OK próprio)
-1. **F1:** migration `consultores` (explico antes, corres tu) e função de normalização com testes; lista de autores por resolver.
+1. **F1 (feita, por commitar):** função de normalização com testes (`app/autores.py`), sem migration; lista de autores por resolver para o Miguel.
 2. **F2:** função da regra com os casos de teste, sem escrever em lado nenhum.
 3. **F3 + F4:** leitura e texto, ainda sem ligar; corrida em seco sobre as leads recentes.
 4. **F5:** ligar `RESUMO_CLIENTE_EGO`, commit, push e deploy do backend.
