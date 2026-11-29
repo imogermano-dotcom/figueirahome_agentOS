@@ -34,6 +34,8 @@ O resumo **depende** da regra: sem ela, o resumo podia mostrar a um consultor o 
 - Partilha o histórico só se **nenhum** A protege. A = B nunca protege. Mudar o responsável formal não altera nada (não entra).
 - Casos de teste (os 7 do #30): A há 30 d → só aviso; A há 100 d sem tarefa → tudo; A há 30 d com tarefa vencida há 3 d → só aviso; vencida há 8 d → tudo; A há 100 d com tarefa agendada daqui a 8 meses → só aviso; cliente que só falou com o agente → tudo; mudar o responsável formal → igual. Mais: A = B, dois consultores com proteção diferente, tarefa concluída, contacto sem tarefas.
 
+**Feito e testado (29/11):** `backend/app/regra_90_dias.py` (`historico_partilhado(consultor_b, interacoes, tarefas, agora)`) com 23 testes: os 7 casos do #30, os limites (90 dias protege, 91 liberta; 7 dias de atraso protege, 8 liberta), A = B, dois consultores, tarefa concluída, sem data, de outro consultor. Escolhas minhas, a confirmar com o Miguel: (1) uma tarefa de A **sem interação de A** não o torna «acompanhante» (a regra fala de quem falou com o cliente); (2) tarefa **sem data** não conta; (3) se A tem uma tarefa vencida há mais de 7 dias **e** outra agendada, **protege** (a regra não diz qual prevalece).
+
 ### F3 — Ler os dados (só leitura)
 `resumo_do_cliente.py`: dado o contacto (por `contacto_id`; telefone e email se faltar), reúne oportunidades (estado, ref, imóvel, consultor), notas (autor normalizado, data), tarefas e a última interação por consultor. Devolve também `ligado_por` (id, telefone ou email), para a confiança do match ficar à vista.
 
@@ -64,6 +66,7 @@ Não se apaga nem se reescreve nada em `notas`/`tarefas`/`oportunidades`. Nada �
 2. **O que conta como interação além das notas:** visitas realizadas e tarefas concluídas contam? Proposta: só notas, como decidido a 04/10.
 3. **Onde vê B o aviso (pergunta de 26/10 do #30):** proposta, no OBS e no email que já existem, sem ecrã novo (o #9 já o disse a 20/11).
 4. **Autores por resolver (F1):** lista de iniciais ambíguas e notas sem autor, para ele dizer quem são.
+5. **Combinações que a regra não define (F2):** um consultor com uma tarefa vencida há mais de 7 dias e outra agendada para o futuro protege ou liberta? E uma tarefa de A sem nenhuma nota de A conta? (Hoje: protege; não conta.)
 
 ## Passos (cada um com OK próprio)
 1. **F1 (feita, por commitar):** função de normalização com testes (`app/autores.py`), sem migration; lista de autores por resolver para o Miguel.
