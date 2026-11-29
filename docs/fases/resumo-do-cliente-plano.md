@@ -48,6 +48,8 @@ O resumo **depende** da regra: sem ela, o resumo podia mostrar a um consultor o 
 - **Email à consultora:** mais completo, mas **também respeita a regra**: se protegido, só o aviso; se partilhado, oportunidades, estado, última interação e as últimas notas (resumidas). Sai nos emails que já existem.
 - Quando a pessoa **não** existe: nada muda (nenhum resumo).
 
+**Feito e testado (29/11):** `texto_para_obs` (≤ 300 caracteres) e `linhas_para_email` em `resumo_do_cliente.py`, mais `autores.nome_para_texto` (nome com acentos como vem do eGO). Só escrevem o que a regra deixou em `detalhes`; **nunca o texto das notas** (decisão minha: o email leva oportunidades e contagens, não excertos; a pergunta do Miguel era «notas» como contagem e última interação). Protegido: o aviso sem nome nem números. Só telefone ou só email: «Possível cliente já conhecido… confirmar no eGO». Ensaio nas leads Meta desde 14/11 (consultor mascarado): o maior OBS tem 99 caracteres e saem 5 frases diferentes.
+
 ### F5 — Ligar (atrás de interruptor)
 - `RESUMO_CLIENTE_EGO` (segredo do Fly; vazio = não faz nada). Pontos: `_criar_pela_entrada` / rede (OBS), `_avisar_oportunidade_ativa`, `_avisar_lead_na_caixa` e o email de «já no eGO voltou a responder».
 - **Antes de ligar, corrida em seco** sobre as leads dos últimos dias: imprime (mascarado) o que escreveria; só se liga depois de ver.

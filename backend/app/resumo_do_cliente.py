@@ -11,7 +11,7 @@ autores normalizados contaria mal a regra): quem chama trata a exceção e não 
 import re
 from datetime import date, datetime, time, timezone
 
-from app.autores import MapaDeAutores, autor_normalizado, e_interacao_de_consultor, mapa_de_autores
+from app.autores import MapaDeAutores, autor_normalizado, e_interacao_de_consultor, mapa_de_autores, nome_para_texto
 from app.regra_90_dias import Interacao, Tarefa, historico_partilhado
 
 _COLS_OP = "oportunidade_ref,oportunidade_estado,imovel_ref,responsavel,contacto_id,apagada_no_ego"
@@ -148,8 +148,55 @@ def resumo_do_cliente(*, contacto_id: str | None = None, telefone: str | None = 
     saida["detalhes"] = {
         "oportunidades": [{"ref": r, "estado": o.get("oportunidade_estado"), "imovel": o.get("imovel_ref"), "consultor": o.get("responsavel")}
                           for r, o in sorted(ops.items())],
-        "ultima_interacao": {"consultor": ultima[0], "quando": ultima[1].date().isoformat()} if ultima else None,
+        "ultima_interacao": {"consultor": nome_para_texto(ultima[0], mapa), "quando": ultima[1].date().isoformat()} if ultima else None,
         "notas": len(interacoes),
         "tarefas_pendentes": sum(1 for t in tarefas_r if t.pendente),
     }
     return saida
+
+
+# ── Texto (F4): só escreve o que `resumo_do_cliente` deixou em `detalhes`; nunca texto de notas ──────────────────────────
+
+MAX_OBS = 300
+_ACOMPANHADO = "Cliente já acompanhado por outro consultor: contactar o responsável antes de avançar."
+_POSSIVEL = "Possível cliente já conhecido (só o telefone ou só o email coincide): confirmar no eGO."
+
+
+def _n(n: int, singular: str, plural: str) -> str:
+    return f"{n} {singular if n == 1 else plural}"
+
+
+def _data(iso: str) -> str:
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}"
+
+
+def _quando(d: dict | None) -> str:
+    return f"última interação {_data(d['quando'])} com {d['consultor']}" if d and d.get("consultor") else "sem interação de consultor registada"
+
+
+def texto_para_obs(resumo: dict | None) -> str:
+    """Para o OBS da lead (visível a quem a abrir): curto e sem pormenores sensíveis. Vazio se não há nada a dizer."""
+    if not resumo:
+        return ""
+    if not resumo["partilhado"]:
+        return _ACOMPANHADO if resumo.get("protegido_por") else _POSSIVEL
+    d = resumo["detalhes"]
+    ops = resumo["oportunidades"]
+    if not ops:
+        return "Cliente já existe no eGO, sem oportunidades."
+    texto = f"Cliente já conhecido: {_n(ops, 'oportunidade', 'oportunidades')} ({_n(resumo['ativas'], 'ativa', 'ativas')}), {_quando(d['ultima_interacao'])}."
+    return texto if len(texto) <= MAX_OBS else texto[:MAX_OBS - 1].rstrip() + "…"
+
+
+def linhas_para_email(resumo: dict | None) -> list[str]:
+    """Para o email à consultora: o mesmo aviso e, se o histórico se partilha, as oportunidades e as contagens (não o texto das notas)."""
+    if not resumo:
+        return []
+    if not resumo["partilhado"]:
+        return [_ACOMPANHADO if resumo.get("protegido_por") else _POSSIVEL]
+    d = resumo["detalhes"]
+    linhas = ["Resumo do cliente:"]
+    for o in d["oportunidades"]:
+        linhas.append(f"- {o['ref']} ({o.get('estado') or '—'}), imóvel {o.get('imovel') or '—'}, consultor {o.get('consultor') or '—'}")
+    linhas.append(f"Notas de consultores: {d['notas']}; tarefas pendentes: {d['tarefas_pendentes']}; {_quando(d['ultima_interacao'])}.")
+    return linhas

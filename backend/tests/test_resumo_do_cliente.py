@@ -83,7 +83,7 @@ def test_outro_consultor_falou_ha_30_dias_so_o_aviso_e_nenhum_pormenor():
 def test_ha_100_dias_o_historico_partilha_se_com_pormenores():
     r = _resumo(_bd([_nota(1, "Ana Silva", 100), _nota(2, "AS", 120)]))
     d = r["detalhes"]
-    assert r["partilhado"] is True and d["notas"] == 2 and d["ultima_interacao"] == {"consultor": "ana silva", "quando": _dia(100)}
+    assert r["partilhado"] is True and d["notas"] == 2 and d["ultima_interacao"] == {"consultor": "Ana Silva", "quando": _dia(100)}
     assert d["oportunidades"] == [{"ref": "VEN_1", "estado": "Ativa", "imovel": "FH1", "consultor": "Ana Silva"}]
 
 
@@ -175,6 +175,65 @@ def test_mapa_do_eGO_usa_o_utilizador_da_sessao(monkeypatch):
                                             ("", None), ("lixo", None)])
 def test_datas(valor, esperado):
     assert rc._dia(valor) == esperado
+
+
+# ── texto (F4): OBS curto e email, só com o que a regra deixou ver ───────────────────────────────────────────────────
+
+def test_obs_protegido_so_o_aviso_sem_numeros_nem_nomes():
+    r = _resumo(_bd([_nota(1, "Ana Silva", 30)]))
+    t = rc.texto_para_obs(r)
+    assert t == "Cliente já acompanhado por outro consultor: contactar o responsável antes de avançar."
+    assert "Ana" not in t and "1" not in t
+
+
+def test_obs_partilhado_diz_oportunidades_e_ultima_interacao():
+    t = rc.texto_para_obs(_resumo(_bd([_nota(1, "Ana Silva", 100)])))
+    assert t == f"Cliente já conhecido: 1 oportunidade (1 ativa), última interação {_dia(100)[8:]}/{_dia(100)[5:7]}/{_dia(100)[:4]} com Ana Silva."
+
+
+def test_obs_partilhado_sem_interacao_de_consultor():
+    assert rc.texto_para_obs(_resumo(_bd())) == "Cliente já conhecido: 1 oportunidade (1 ativa), sem interação de consultor registada."
+
+
+def test_obs_plural():
+    ops = [{"oportunidade_ref": f"VEN_{i}", "oportunidade_estado": "Ativa" if i < 2 else "Arquivada", "imovel_ref": "FH1", "responsavel": "Ana Silva",
+            "contacto_id": "c1", "apagada_no_ego": False} for i in range(3)]
+    assert rc.texto_para_obs(_resumo(_bd(ops=ops))).startswith("Cliente já conhecido: 3 oportunidades (2 ativas),")
+
+
+def test_obs_sem_oportunidades():
+    assert rc.texto_para_obs(_resumo(_bd(ops=[]))) == "Cliente já existe no eGO, sem oportunidades."
+
+
+def test_obs_so_telefone_diz_possivel_e_manda_confirmar():
+    r = rc.resumo_do_cliente(sb=_bd([_nota(1, "Ana Silva", 100)]), mapa=MAPA, nome_da_api=API, agora=AGORA, telefone="912345678", consultor_b="Bruno Costa")
+    assert rc.texto_para_obs(r) == "Possível cliente já conhecido (só o telefone ou só o email coincide): confirmar no eGO."
+
+
+def test_obs_sem_resumo_fica_vazio():
+    assert rc.texto_para_obs(None) == "" and rc.linhas_para_email(None) == []
+
+
+def test_obs_nunca_passa_do_limite():
+    longo = {"partilhado": True, "oportunidades": 2, "ativas": 1, "protegido_por": [], "detalhes": {"ultima_interacao": {"consultor": "X" * 500, "quando": "2026-11-01"}}}
+    t = rc.texto_para_obs(longo)
+    assert len(t) <= rc.MAX_OBS and t.endswith("…")
+
+
+def test_obs_nunca_leva_o_texto_das_notas():
+    r = _resumo(_bd([_nota(1, "Ana Silva", 100, texto="SEGREDO: o cliente quer pedir um desconto")]))
+    assert "SEGREDO" not in rc.texto_para_obs(r) and "SEGREDO" not in "\n".join(rc.linhas_para_email(r))
+
+
+def test_email_protegido_so_o_aviso():
+    assert rc.linhas_para_email(_resumo(_bd([_nota(1, "Ana Silva", 30)]))) == [rc._ACOMPANHADO]
+
+
+def test_email_partilhado_lista_as_oportunidades_e_as_contagens():
+    t = {"id": 1, "oportunidade_ref": "VEN_1", "contacto_id": "c1", "tarefa_responsavel": "Carla Dias", "tarefa_due_iso": _dia(-5), "tarefa_status": "pendente"}
+    linhas = rc.linhas_para_email(_resumo(_bd([_nota(1, "Ana Silva", 100)], [t])))
+    assert linhas[0] == "Resumo do cliente:" and linhas[1] == "- VEN_1 (Ativa), imóvel FH1, consultor Ana Silva"
+    assert linhas[2].startswith("Notas de consultores: 1; tarefas pendentes: 1; última interação ") and linhas[2].endswith("com Ana Silva.")
 
 
 if __name__ == "__main__":

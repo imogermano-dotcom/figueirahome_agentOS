@@ -21,6 +21,7 @@ def chave(texto: str | None) -> str:
 class MapaDeAutores:
     nomes: set[str] = field(default_factory=set)
     iniciais: dict[str, set[str]] = field(default_factory=dict)  # «as» → {nomes que começam por A e S}
+    exibicao: dict[str, str] = field(default_factory=dict)  # «joao alvaro» → «João Álvaro», para os textos
 
 
 def mapa_de_autores(utilizadores: dict[int, str]) -> MapaDeAutores:
@@ -32,6 +33,7 @@ def mapa_de_autores(utilizadores: dict[int, str]) -> MapaDeAutores:
         if not k:
             continue
         m.nomes.add(k)
+        m.exibicao[k] = " ".join(nome.split())
         palavras = k.split()
         for ini in {"".join(p[0] for p in palavras), palavras[0][0] + palavras[-1][0]}:
             m.iniciais.setdefault(ini, set()).add(k)
@@ -55,6 +57,14 @@ def autor_normalizado(texto: str | None, mapa: MapaDeAutores) -> str | None:
         if len(candidatos) > 1:
             return "?" + letras
     return k
+
+
+def nome_para_texto(identidade: str | None, mapa: MapaDeAutores) -> str:
+    """Nome de um consultor para um texto: o do eGO (com acentos e maiúsculas); quem já saiu fica com o nome da nota em
+    maiúsculas iniciais; `?as` (iniciais por resolver) fica «?as»."""
+    if not identidade:
+        return ""
+    return mapa.exibicao.get(identidade) or (identidade if identidade.startswith("?") else identidade.title())
 
 
 def e_interacao_de_consultor(autor: str | None, texto: str | None, nome_da_api: str | None) -> bool:

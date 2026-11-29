@@ -48,6 +48,13 @@ def test_sem_autor(texto):
     assert autor_normalizado(texto, MAPA) is None
 
 
+def test_nome_para_texto_usa_o_do_eGO_com_acentos_e_quem_saiu_em_maiusculas_iniciais():
+    from app.autores import nome_para_texto
+    assert nome_para_texto("joao alvaro", MAPA) == "João Álvaro"
+    assert nome_para_texto("maria antiga", MAPA) == "Maria Antiga"
+    assert nome_para_texto("?rp", MAPA) == "?rp" and nome_para_texto(None, MAPA) == ""
+
+
 def test_mapa_vazio_nao_levanta():
     assert autor_normalizado("AS", MapaDeAutores()) == "as" and mapa_de_autores({}).nomes == set()
 
