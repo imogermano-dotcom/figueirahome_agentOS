@@ -100,7 +100,8 @@ _SUFIXO_PORTAL = "registado no portal figueira home por"
 
 
 def _chave_nota(ref: str, dia: str, texto: str | None) -> tuple[str, str, str]:
-    t = re.sub(r"\s+", " ", html.unescape(texto or "")).strip().lower()
+    # o relatório traz `<br>` onde a API tem `\n` (23 de 34 duplicadas a 27–28/11)
+    t = re.sub(r"\s+", " ", re.sub(r"<br\s*/?>", " ", html.unescape(texto or ""), flags=re.I)).strip().lower()
     i = t.find(_SUFIXO_PORTAL)
     if i >= 0:  # sem o sufixo, senão uma nota curta leva-o para dentro dos 40 caracteres e nunca bate
         t = t[:i].rstrip(" —–-")
@@ -764,6 +765,11 @@ def demo() -> None:
     ]
     fora, r = _sem_notas_do_portal(_N(api), rel, saltar=True)
     assert r == {"saltadas": 1} and fora == [rel[1]], (r, fora)
+    # quebra de linha: `\n` na API, `<br><br>` no relatório (mesmo dentro dos 40 primeiros caracteres)
+    api = [{"oportunidade_ref": "D", "nota_data_iso": "2026-11-27", "nota_texto": "Visita feita\n\nCliente gostou muito do imóvel"}]
+    rel = [{"oportunidade_ref": "D", "nota_data_iso": "2026-11-27", "nota_texto": "Visita feita<br><br>Cliente gostou muito do imóvel"}]
+    fora, r = _sem_notas_do_portal(_N(api), rel, saltar=True)
+    assert r == {"saltadas": 1} and fora == [], (r, fora)
 
     print("upsert OK")
 
