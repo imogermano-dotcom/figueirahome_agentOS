@@ -376,6 +376,11 @@ def utilizadores() -> dict[int, str]:
     return {f["id"]: " ".join(f"{f.get('entityFirstName') or ''} {f.get('entityLastName') or ''}".split()) for f in lista}
 
 
+def utilizador_da_api() -> int | None:
+    """`id` do utilizador com que a API escreve (o da sessão). Só tem valor depois do 1.º pedido (ex.: `utilizadores()`)."""
+    return _sessao.get("security_user_id")
+
+
 def refs_de_leads(ids: set[int], max_individuais: int = 60) -> dict[int, str]:
     """`id` da lead → referência da oportunidade (`VEN_…`). As ativas vêm num pedido; as arquivadas (~19 000 linhas de 157 campos)
     leem-se página a página e só se guarda `id` e `name`, para a RAM do agentos. O que a listagem não traz (leads arquivadas com

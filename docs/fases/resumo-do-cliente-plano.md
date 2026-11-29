@@ -39,6 +39,8 @@ O resumo **depende** da regra: sem ela, o resumo podia mostrar a um consultor o 
 ### F3 — Ler os dados (só leitura)
 `resumo_do_cliente.py`: dado o contacto (por `contacto_id`; telefone e email se faltar), reúne oportunidades (estado, ref, imóvel, consultor), notas (autor normalizado, data), tarefas e a última interação por consultor. Devolve também `ligado_por` (id, telefone ou email), para a confiança do match ficar à vista.
 
+**Feito e testado (29/11):** `backend/app/resumo_do_cliente.py` (`resumo_do_cliente(contacto_id|telefone, email, consultor_b)`, 20 testes) e `ego_api.utilizador_da_api()`. **A regra aplica-se na leitura**: se o histórico não se partilha, o resultado nem traz `detalhes`. Só dá pormenores com elo firme (`contacto_id`, ou telefone **e** email); só telefone ou só email diz «sem pormenores». Levanta se o mapa de consultores não vier do eGO (um resumo sem autores normalizados contaria mal a regra); quem chama não escreve resumo nesse caso. Nunca escreve (o teste usa uma base sem `insert`/`update`). **Ensaio em seco com as 52 leads Meta desde 14/11** (só contagens): 51 com histórico (todas pelo elo telefone+email), 1 sem; tendo como B o responsável da oportunidade ativa, **42 partilham o histórico e 9 ficam protegidas** por outro consultor.
+
 ### F4 — O texto
 - **OBS (curto, ≤ ~300 caracteres, sem texto das notas):**
   - Protegido: «Cliente já acompanhado por outro consultor; contactar o responsável antes de avançar.»
