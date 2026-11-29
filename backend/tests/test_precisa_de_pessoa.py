@@ -85,3 +85,40 @@ def test_conversa_normal_nao_escala_e_falha_da_tool_nao_levanta(chamadas, monkey
 
     monkeypatch.setattr(engine, "execute_tool", _rebenta)
     assert _rede("Estou muito desiludido, ninguém me responde") is False
+
+
+# ── «Sim» à oferta de contacto da consultora (C6, 29/11) ─────────────────────────────────────────────────────────────────────
+
+OFERTA = "A consultora responsável pelo imóvel pode enviar-lhe o vídeo. Quer que lhe entre em contacto?"
+
+
+@pytest.mark.parametrize("msg,oferta,esperado", [
+    ("Sim", OFERTA, True), ("sim, por favor", OFERTA, True), ("Pode ser", OFERTA, True), ("Claro!", OFERTA, True),
+    ("Sim", "Quer que lhe passe o contacto para ela entrar em contacto consigo?", True),
+    ("Sim", "Prefere que o responsável lhe ligue?", True),
+    ("Não", OFERTA, False), ("Sim, mas só amanhã?", OFERTA, False), ("Sim quero saber o preço e a localização", OFERTA, False),
+    ("Sim", "Qual o seu orçamento?", False), ("Sim", "Quer visitar o imóvel?", False),
+    ("Sim", "Ainda está interessado? Fico a postos para continuar, ou diga-me só que não.", False), ("Sim", None, False),
+])
+def test_sim_curto_a_oferta_de_contacto_da_consultora(msg, oferta, esperado):
+    from app.agents.broker import guards
+    assert guards.aceitou_contacto(msg, oferta) is esperado
+
+
+def test_rede_escala_o_sim_a_oferta_de_contacto_quando_o_modelo_nao_registou(chamadas):
+    assert asyncio.run(engine._escalar_se_precisa("Sim", "a1_vendedor", "whatsapp", [], CTX, OFERTA)) is True
+    (nome, inputs), = chamadas
+    assert nome == "escalar_para_humano" and inputs["motivo"] == "pedido de contacto da consultora" and inputs["resumo"] == "Sim"
+
+
+def test_rede_nao_escala_o_sim_sem_oferta_nem_se_o_modelo_ja_registou(chamadas):
+    assert asyncio.run(engine._escalar_se_precisa("Sim", "a1_vendedor", "whatsapp", [], CTX, "Qual o seu orçamento?")) is False
+    assert asyncio.run(engine._escalar_se_precisa("Sim", "a1_vendedor", "whatsapp", ["escalar_para_humano"], CTX, OFERTA)) is False
+    assert asyncio.run(engine._escalar_se_precisa("Sim", "a1_vendedor", "site", [], CTX, OFERTA)) is False
+    assert not chamadas
+
+
+def test_nota_da_visita_registada_proibe_repetir_o_dia_a_cada_resposta():
+    """C3 (29/11): 40 respostas seguidas a acabar em «Até quarta-feira, <nome>!»."""
+    nota = engine._nota_de_estado([], ["pedir_visita"])
+    assert "não o repitas" in nota and "até <dia>" in nota and "responde só ao que a pessoa perguntou" in nota

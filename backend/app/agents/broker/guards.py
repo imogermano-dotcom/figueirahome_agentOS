@@ -230,6 +230,21 @@ _VISITA_COMBINADA = re.compile(
 _PROPRIETARIO = re.compile(r"\bsou (o|a) (propriet[áa]ri[oa]|dono|dona)\b", re.I)
 
 
+# C6 (29/11): a Matilde perguntou «Quer que lhe entre em contacto?», a pessoa disse «Sim» e ela voltou a perguntar (e a pedir o nome que já tinha),
+# sem registar nada: o pedido perdia-se. Um «sim» curto à oferta de contacto da consultora é um pedido de contacto.
+_OFERTA_DE_CONTACTO = re.compile(
+    r"\b(quer|gostaria|prefere|deseja)\b[^.?!]{0,60}\b(entre|entrar|contacte|contactar|ligue|ligar|fale|falar)\b[^.?!]{0,60}\b(contacto|consigo|consultor\w*|respons[áa]vel)\b"
+    r"|\b(quer|prefere|deseja|gostaria) que (a |o )?(consultor\w*|respons[áa]vel)\b[^.?!]{0,40}\b(contacte|entre|ligue|fale)", re.I)
+_AFIRMA = re.compile(r"^\s*(sim|claro|pode( ser)?|quero|por favor|com certeza|ok|okay|sff|yes)\b", re.I)
+
+
+def aceitou_contacto(mensagem: str | None, ultima_resposta: str | None) -> bool:
+    """A mensagem é um «sim» curto e a última frase da assistente oferecia o contacto da consultora."""
+    t = (mensagem or "").strip()
+    return bool(t and len(t) <= 30 and "?" not in t and _AFIRMA.match(t) and not _NEGACAO.search(t)
+                and _OFERTA_DE_CONTACTO.search(ultima_resposta or ""))
+
+
 def precisa_de_pessoa(texto: str | None) -> str | None:
     """Motivo de escalada se a mensagem precisa de uma pessoa (proposta, reclamação, falar com alguém, visita já combinada,
     proprietário), ou `None`. Só para a rede em código: o modelo continua a ser o primeiro a decidir."""
