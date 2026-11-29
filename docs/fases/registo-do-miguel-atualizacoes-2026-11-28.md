@@ -15,3 +15,9 @@ Notas curtas por pedido. Sem nomes nem telefones de pessoas.
 - **Por ver:** a 1.ª lead real depois de ligado, a 28/11 11:20 UTC, ainda não entrou: criada ao segundo, consultora e imóvel certos no eGO, sem duplicado do cron das 2 h, e o email da recusa a dizer «Lead criada no eGO».
 - **Pergunta ao Miguel:** as consultoras preferem que a lead que acabou de entrar já apareça no eGO mesmo sem a pessoa ter respondido? Se não, desligamos com um interruptor (`LEAD_ENTRADA_EGO`) e volta o cron das 2 h.
 - **Por fazer (fora deste pedido):** nota na oportunidade ativa de outra lead (hoje só há email à consultora) e, se quiserem mais perto do instante, escrever no fim de cada resposta em vez de a cada 10 min. Reverter a criação à entrada: `flyctl secrets unset LEAD_ENTRADA_EGO` (volta a rede dos 10 min); as notas: `unset LEAD_NOTAS_EGO`.
+
+## Matilde — correções da verificação de 29/11 (sem pedido do Miguel)
+- **«Sim» ignorado:** a Matilde perguntou «Quer que lhe entre em contacto?», a pessoa disse «Sim» e ela repetiu a pergunta e voltou a pedir o nome que já tinha; nada ficou registado e a consultora não soube. Agora um «sim» curto a essa pergunta escala em código (tarefa e email à consultora, «URGENTE») e a Matilde responde «Fica registado…».
+- **«Até quarta-feira» em todas as respostas:** depois de registar uma visita, uma conversa teve ~40 respostas seguidas a acabar assim. A instrução depois do registo passa a pedir que não repita o dia e responda só ao que a pessoa perguntou.
+- **Língua:** a mesma conversa decorreu em inglês e a Matilde respondia em português (não havia regra de língua). O prompt passa a mandar responder na língua da pessoa e a não voltar a pedir o nome que vem na primeira mensagem.
+- **Feito:** commit `7f00d76`, deploy v270 e prompt gravado a 29/11. **Por ver:** nas próximas conversas, se o «sim» escala, se responde em inglês a quem escreve em inglês e se acabam as despedidas repetidas (sem ensaio com o modelo real).
