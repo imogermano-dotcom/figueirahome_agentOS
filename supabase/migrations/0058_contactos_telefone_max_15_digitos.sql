@@ -8,15 +8,16 @@
 -- ⚠️ SÓ DEPOIS de: (1) o scraper deixar de copiar listas de números para `telefone` (fase F5 do plano) e (2) a limpeza
 -- dos casos existentes (fase F3). Com a restrição ligada antes, o primeiro upsert do scraper de um contacto cujo
 -- `telemovel` tem vários números («00351…, 00351…», 498 fichas hoje) rejeitava o LOTE INTEIRO e o sync parava.
--- Versão de 09/11: a F3 limpou 84 das 168 (aplicada); sobram 84 que não se adivinham (78 de 16–40 dígitos + 6 com
--- `telemovel` ocupado). Por isso a restrição entra `NOT VALID`: vale para todo o INSERT/UPDATE, mas não verifica as linhas
--- antigas. ⚠️ Um UPDATE a QUALQUER coluna de uma dessas 84 linhas vai falhar (o CHECK avalia a linha nova inteira) até
--- elas serem corrigidas; depois corre-se o bloco 3 (`validate constraint`).
+-- Versão de 29/11: a F3 limpou 116 das 168 (84 a 09/11 e 32 a 19/11); sobram 52 que não se adivinham (16–40 dígitos, sem
+-- `ego_link`, sem `origem`; 17 têm `telemovel` e 37 têm email), à espera do número certo pelo Miguel. Por isso a restrição
+-- entra `NOT VALID`: vale para todo o INSERT/UPDATE, mas não verifica as linhas antigas. ⚠️ Um UPDATE a QUALQUER coluna de
+-- uma dessas 52 linhas vai falhar (o CHECK avalia a linha nova inteira) até elas serem corrigidas; depois corre-se o bloco 3
+-- (`validate constraint`).
 --
 -- Só `telefone`: `telemovel` guarda a lista de números do eGO tal como vem (de propósito, 498 linhas com vírgulas).
 -- Corre por partes, vendo o resultado de cada uma.
 
--- 0. Só leitura: linhas que a regra rejeitaria (esperado antes da limpeza: 168; depois: 0) e os triggers de `contactos`.
+-- 0. Só leitura: linhas que a regra rejeitaria (esperado a 29/11: 52; depois de corrigidas: 0) e os triggers de `contactos`.
 select count(*) as fora_da_regra
   from public.contactos
  where length(regexp_replace(coalesce(telefone, ''), '\D', '', 'g')) > 15
@@ -33,12 +34,12 @@ alter table public.contactos
   check (length(regexp_replace(coalesce(telefone, ''), '\D', '', 'g')) <= 15 and coalesce(telefone, '') !~ '[,;/]')
   not valid;
 
--- 2b. Verificação: quantas linhas ficam fora da regra (esperado 84) e se a restrição existe (convalidated = false).
+-- 2b. Verificação: quantas linhas ficam fora da regra (esperado 52) e se a restrição existe (convalidated = false).
 select (select count(*) from public.contactos
          where length(regexp_replace(coalesce(telefone, ''), '\D', '', 'g')) > 15 or telefone ~ '[,;/]') as fora_da_regra,
        (select convalidated from pg_constraint where conname = 'contactos_telefone_um_numero') as validada;
 
--- 3. MAIS TARDE, depois de corrigir as 84 (e só então; falha enquanto houver uma): passa a restrição a validada.
+-- 3. MAIS TARDE, depois de corrigir as 52 (e só então; falha enquanto houver uma): passa a restrição a validada.
 --    alter table public.contactos validate constraint contactos_telefone_um_numero;
 
 -- 2. Reverter (se o sync do scraper ou o pipeline do Miguel começarem a falhar):
