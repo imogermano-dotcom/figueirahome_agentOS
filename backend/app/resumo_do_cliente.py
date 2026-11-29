@@ -54,13 +54,16 @@ def mapa_do_eGO() -> tuple[MapaDeAutores, str | None]:
     return mapa_de_autores(emp), emp.get(ego_api.utilizador_da_api())
 
 
-def _contactos(sb, telefone: str | None, email: str | None) -> tuple[set, set]:
+def _contactos(sb, telefone: str | None, email: str | None, ignorar: str | None = None) -> tuple[set, set]:
+    """Fichas do eGO (com `ego_link`) com este telefone ou email. Uma ficha sem `ego_link` é da Meta, de um assistente ou do
+    site, não prova que a pessoa exista no eGO; `ignorar` tira a ficha da própria lead."""
     nove, por_tel, por_email = _nove(telefone), set(), set()
+    ficha = lambda r: r.get("ego_link") and r["id"] != ignorar  # noqa: E731
     if nove:
         for col in ("telefone", "telemovel"):
-            por_tel |= {r["id"] for r in sb.table("contactos").select("id").ilike(col, f"%{nove}%").limit(20).execute().data or []}
+            por_tel |= {r["id"] for r in sb.table("contactos").select("id,ego_link").ilike(col, f"%{nove}%").limit(20).execute().data or [] if ficha(r)}
     if email:
-        por_email |= {r["id"] for r in sb.table("contactos").select("id").ilike("email", email.strip()).limit(20).execute().data or []}
+        por_email |= {r["id"] for r in sb.table("contactos").select("id,ego_link").ilike("email", email.strip()).limit(20).execute().data or [] if ficha(r)}
     return por_tel, por_email
 
 
@@ -98,9 +101,10 @@ def _por_ref_ou_contacto(sb, tabela: str, cols: str, refs: list[str], ids: set) 
 
 def resumo_do_cliente(*, contacto_id: str | None = None, telefone: str | None = None, email: str | None = None,
                       consultor_b: str | None = None, agora: datetime | None = None, mapa: MapaDeAutores | None = None,
-                      nome_da_api: str | None = None, sb=None) -> dict | None:
-    """`None` se a pessoa não existe. Senão: `ligado_por`, contagens, `partilhado`/`protegido_por`/`motivo` e, só se o
-    histórico se partilha **e** o elo é firme, `detalhes` (oportunidades, última interação, notas e tarefas pendentes)."""
+                      nome_da_api: str | None = None, sb=None, ignorar_contacto: str | None = None) -> dict | None:
+    """`None` se a pessoa não existe no eGO (nem oportunidades nem ficha com `ego_link`; `ignorar_contacto` = a ficha da
+    própria lead). Senão: `ligado_por`, contagens, `partilhado`/`protegido_por`/`motivo` e, só se o histórico se partilha
+    **e** o elo é firme, `detalhes` (oportunidades, última interação, notas e tarefas pendentes)."""
     if sb is None:
         from app.db.supabase_client import get_supabase
         sb = get_supabase()
@@ -109,7 +113,7 @@ def resumo_do_cliente(*, contacto_id: str | None = None, telefone: str | None = 
     agora = agora or datetime.now(timezone.utc).replace(tzinfo=None)
 
     ids = {contacto_id} if contacto_id else set()
-    c_tel, c_email = (set(), set()) if contacto_id else _contactos(sb, telefone, email)
+    c_tel, c_email = (set(), set()) if contacto_id else _contactos(sb, telefone, email, ignorar_contacto)
     ops, o_tel, o_email = _oportunidades(sb, ids | c_tel | c_email, telefone, email)
     if contacto_id:
         elo = "contacto_id"

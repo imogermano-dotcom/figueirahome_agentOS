@@ -55,6 +55,8 @@ O resumo **depende** da regra: sem ela, o resumo podia mostrar a um consultor o 
 - **Antes de ligar, corrida em seco** sobre as leads dos últimos dias: imprime (mascarado) o que escreveria; só se liga depois de ver.
 - Escrever no OBS usa o `ego_api.escrever_na_lead` já existente (só acrescenta, nunca apaga).
 
+**Passo 1 da F5 feito e testado (29/11, ainda não deployado):** `RESUMO_CLIENTE_EGO` (config; vazio = desligado e sem nenhuma consulta; `seco` = calcula e regista em `agente_sync_log` `resumo_cliente_seco`, sem escrever no eGO nem nos emails; `1` = liga). Liga-se em `_criar_lead` (o resumo entra no OBS no lugar de «Contacto já existente no eGO.»; B = a consultora a quem a lead vai atribuída, pelo nome na `ListEmployees`) e nos emails `_avisar_oportunidade_ativa` (B = responsável da oportunidade) e `_avisar_lead_na_caixa` (B = `imoveis.angariador`). Tudo nunca levanta: se o resumo falhar a lead cria-se na mesma e o aviso sai sempre. **Correção da F3 nesta passagem:** o ensaio mostrava «já existe no eGO, sem oportunidades» para pessoas novas, porque a ficha da própria lead (sem `ego_link`) contava; agora só contam fichas com `ego_link` e a da própria lead é ignorada. Suite: 1207 testes.
+
 ## O que não muda
 Não se apaga nem se reescreve nada em `notas`/`tarefas`/`oportunidades`. Nada é escrito no eGO sem o interruptor. As conversas da Matilde não contam como interação (nem se leem para o resumo). A regra não corta a criação da lead nem o aviso à consultora: só decide **quanto** se mostra.
 

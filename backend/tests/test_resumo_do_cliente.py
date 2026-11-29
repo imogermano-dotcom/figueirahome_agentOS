@@ -59,7 +59,7 @@ class _BD:
 
 def _bd(notas=(), tarefas=(), ops=None, contactos=None):
     return _BD(
-        contactos=contactos if contactos is not None else [{"id": "c1", "telefone": "912345678", "telemovel": None, "email": "p@exemplo.pt"}],
+        contactos=contactos if contactos is not None else [{"id": "c1", "telefone": "912345678", "telemovel": None, "email": "p@exemplo.pt", "ego_link": "L1"}],
         oportunidades=ops if ops is not None else [{"oportunidade_ref": "VEN_1", "oportunidade_estado": "Ativa", "imovel_ref": "FH1", "responsavel": "Ana Silva",
                                                     "contacto_id": "c1", "apagada_no_ego": False, "cliente_telefone": "912345678", "cliente_email": "p@exemplo.pt"}],
         notas=list(notas), tarefas=list(tarefas))
@@ -144,6 +144,21 @@ def test_so_o_email_idem():
 
 def test_pessoa_desconhecida_devolve_none():
     assert rc.resumo_do_cliente(sb=_bd(), mapa=MAPA, nome_da_api=API, agora=AGORA, telefone="999999999", email="x@exemplo.pt") is None
+
+
+def test_a_ficha_da_propria_lead_nao_prova_que_a_pessoa_existe_no_eGO():
+    """Uma lead Meta nova tem ficha em `contactos` (sem `ego_link`): sem oportunidades nem ficha do eGO, não há resumo."""
+    propria = [{"id": "m1", "telefone": "912345678", "telemovel": None, "email": "p@exemplo.pt", "ego_link": None}]
+    assert rc.resumo_do_cliente(sb=_bd(ops=[], contactos=propria), mapa=MAPA, nome_da_api=API, agora=AGORA, telefone="912345678", email="p@exemplo.pt") is None
+
+
+def test_ficha_do_eGO_sem_oportunidades_existe_mas_a_da_propria_lead_e_ignorada():
+    contactos = [{"id": "m1", "telefone": "912345678", "telemovel": None, "email": "p@exemplo.pt", "ego_link": "L9"},
+                 {"id": "c1", "telefone": "912345678", "telemovel": None, "email": "p@exemplo.pt", "ego_link": "L1"}]
+    kw = dict(mapa=MAPA, nome_da_api=API, agora=AGORA, telefone="912345678", email="p@exemplo.pt", consultor_b="Bruno Costa")
+    r = rc.resumo_do_cliente(sb=_bd(ops=[], contactos=contactos), **kw)
+    assert r["ligado_por"] == "telefone+email" and r["oportunidades"] == 0
+    assert rc.resumo_do_cliente(sb=_bd(ops=[], contactos=contactos[:1]), ignorar_contacto="m1", **kw) is None
 
 
 def test_telefone_curto_nao_procura_nada():

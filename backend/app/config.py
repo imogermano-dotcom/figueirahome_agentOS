@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     lead_notas_ego: str = ""
     # Pedido #17: quem responde à Matilde com interesse real também vira lead no eGO. Vazio = desligado (nada se marca).
     lead_interesse_ego: str = ""
+    # Pedidos #9/#30: resumo do cliente no OBS da lead e nos emails à consultora, com a regra dos 90 dias. Vazio = desligado;
+    # `seco` = calcula e regista em `agente_sync_log` (`resumo_cliente_seco`) sem escrever no eGO nem nos emails; `1` = liga.
+    resumo_cliente_ego: str = ""
     # Compradores Meta que responderam à Matilde e deixaram a conversa parada: criar a lead no eGO (vazio = desligado).
     lead_respondeu_ego: str = ""
     # Fase A2: grava as notas novas das oportunidades ativas lidas pela API do eGO (cron das 04:17). Vazio = só conta (dry-run).

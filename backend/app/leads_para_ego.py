@@ -115,8 +115,8 @@ def elegivel(linha: dict, agora: datetime) -> bool:
     return bool(entrada) and entrada <= agora - timedelta(minutes=REDE_MINUTOS)
 
 
-def observacao_da_lead(linha: dict, com_imovel: bool, recusou: bool = False, ja_conhecido: bool = False) -> str:
-    """Texto do campo OBS da lead no eGO. Sem a conversa."""
+def observacao_da_lead(linha: dict, com_imovel: bool, recusou: bool = False, ja_conhecido: bool = False, resumo: str = "") -> str:
+    """Texto do campo OBS da lead no eGO. Sem a conversa. `resumo` = o resumo do cliente (pedidos #9/#30), que substitui o aviso genérico."""
     if vale_para_a_entrada(linha, "interesse_real_em"):  # pedido #17: respondeu à Matilde e mostrou interesse (desta entrada: o de outra é de outro imóvel)
         resumo = " ".join((linha.get("interesse_real_resumo") or "").split())[:_MAX_RESUMO_OBS]
         quando = (f"respondeu à Matilde com interesse real ({linha['interesse_real_motivo']})."
@@ -136,7 +136,9 @@ def observacao_da_lead(linha: dict, com_imovel: bool, recusou: bool = False, ja_
         obs.insert(2, AVISO_ARRENDAR)
     if linha.get("respostas_da_pessoa"):
         obs.append(f"Respostas da pessoa: {linha['respostas_da_pessoa']}")
-    if ja_conhecido:
+    if resumo:
+        obs.append(resumo)
+    elif ja_conhecido:
         obs.append("Contacto já existente no eGO.")
     if linha.get("imovel_ref") and not com_imovel:
         obs.append(f"Imóvel de interesse: {linha['imovel_ref']}.")
@@ -184,16 +186,83 @@ def _consultor_do_imovel(im: dict | None) -> int | None:
     return im.get("assignToSecurityUserId") or im.get("securityUserId") or None
 
 
+def _registar_seco(linha: dict, resumo: dict | None) -> None:
+    """`RESUMO_CLIENTE_EGO=seco`: deixa em `agente_sync_log` o que se escreveria, sem escrever no eGO nem nos emails. Nunca levanta."""
+    try:
+        from app import resumo_do_cliente as rc
+        get_supabase().table("agente_sync_log").insert({"tipo": "resumo_cliente_seco", "origem": "n8n", "resumo": {
+            "contacto": str(linha.get("id")), "existe": bool(resumo), "ligado_por": (resumo or {}).get("ligado_por"),
+            "oportunidades": (resumo or {}).get("oportunidades"), "partilhado": (resumo or {}).get("partilhado"),
+            "motivo": (resumo or {}).get("motivo"), "obs": rc.texto_para_obs(resumo)}}).execute()
+    except Exception:
+        logger.exception("Falha a registar o resumo em seco da lead %s", linha.get("id"))
+
+
+def _resumo_do_cliente(linha: dict, tel: str | None, consultor: str | None) -> dict | None:
+    """Pedidos #9/#30: o resumo do cliente para quem recebe a lead (`consultor`, o nome como o eGO o escreve). `None` se está
+    desligado (`RESUMO_CLIENTE_EGO` vazio), em seco (só regista) ou se falhar: a lead nunca depende disto. Nunca levanta."""
+    modo = settings.resumo_cliente_ego
+    if not modo:
+        return None
+    try:
+        from app import resumo_do_cliente as rc
+        r = rc.resumo_do_cliente(telefone=tel, email=linha.get("email"), consultor_b=consultor, ignorar_contacto=linha.get("id"))
+    except Exception:
+        logger.exception("Falha no resumo do cliente da lead %s", linha.get("id"))
+        return None
+    if modo == "seco":
+        _registar_seco(linha, r)
+        return None
+    return r
+
+
+def _obs_do_resumo(linha: dict, tel: str | None, consultor_id: int | None) -> str:
+    """Frase do resumo para o OBS de uma lead que se vai criar; `consultor_id` = a consultora a quem ela vai atribuída."""
+    if not settings.resumo_cliente_ego:
+        return ""
+    try:
+        from app import resumo_do_cliente as rc
+        return rc.texto_para_obs(_resumo_do_cliente(linha, tel, ego_api.utilizadores().get(consultor_id)))
+    except Exception:  # a lead cria-se na mesma, sem resumo
+        logger.exception("Falha no resumo do OBS da lead %s", linha.get("id"))
+        return ""
+
+
+def _linhas_do_resumo(linha: dict, consultor: str | None) -> list[str]:
+    """Linhas do resumo para um email à consultora (vazio se desligado ou sem resumo)."""
+    try:
+        r = _resumo_do_cliente(linha, telefone_da_linha(linha), consultor)
+        if not r:
+            return []
+        from app import resumo_do_cliente as rc
+        return rc.linhas_para_email(r)
+    except Exception:
+        logger.exception("Falha nas linhas do resumo da lead %s", linha.get("id"))
+        return []
+
+
+def _angariador(ref: str | None) -> str | None:
+    """Nome (como o eGO o escreve) de quem angariou o imóvel: a consultora que recebe o aviso de uma lead deste imóvel."""
+    if not ref or not settings.resumo_cliente_ego:
+        return None
+    try:  # o aviso à consultora nunca se perde por causa do resumo
+        r = get_supabase().table("imoveis").select("angariador").eq("imovel_ref", ref).limit(1).execute().data
+    except Exception:
+        logger.exception("Falha a ler o angariador de %s", ref)
+        return None
+    return ((r[0].get("angariador") if r else None) or "").strip() or None
+
+
 def _criar_lead(linha: dict, tel: str | None, recusou: bool = False, ja_conhecido: bool = False) -> int | None:
     """Cria a lead no eGO pelo caminho de `EGO_CRIAR_LEAD_POR` e devolve o id se o caminho o der (a Web API não o dá).
     Levanta se o eGO recusar: a lead fica por marcar."""
     ref = linha.get("imovel_ref")
     if settings.ego_criar_lead_por == "api":
         im = ego_api.imovel(ref) if ref else None
-        obs = observacao_da_lead(linha, bool(im), recusou, ja_conhecido)
         consultor = _consultor_do_imovel(im)
         if not consultor:  # nunca criar uma lead que ninguém vê (21/10: a de um comprador que recusou ficou sem imóvel nem consultora)
             raise SemConsultora(f"imóvel {ref or '—'} sem responsável no eGO")
+        obs = observacao_da_lead(linha, bool(im), recusou, ja_conhecido, _obs_do_resumo(linha, tel, consultor))
         return ego_api.inserir_lead(corpo_insert_lead(linha, tel, obs, (im or {}).get("id"), consultor))
     ego_id = _ego_id_do_imovel(ref)
     ident = egorealestate.inserir_lead_webapi(
@@ -299,6 +368,7 @@ def _avisar_lead_na_caixa(linha: dict, lead: dict) -> None:
             f"{linha.get('nome') or 'Uma pessoa'} entrou como lead da Meta pelo imóvel {linha.get('imovel_ref') or '—'}: {motivo}.",
             f"Telefone: {telefone_da_linha(linha) or '—'} · Email: {linha.get('email') or '—'}",
             f"Já há uma lead aberta no eGO com este contacto (id {lead.get('id') or '?'}, imóvel {lead.get('realestateReference') or '—'}).",
+            *_linhas_do_resumo(linha, _angariador(linha.get("imovel_ref"))),
             "",
             "Não se criou lead nova (evita duplicar). Confirma que a lead existente é desta pessoa e acrescenta uma nota se for preciso.",
         ))
@@ -319,6 +389,7 @@ def _avisar_oportunidade_ativa(linha: dict, ops: list[dict]) -> None:
             f"Telefone: {telefone_da_linha(linha) or '—'} · Email: {linha.get('email') or '—'}",
             "Já tem oportunidade ativa no eGO: " + ", ".join(sorted({o.get("oportunidade_ref") or "?" for o in ops})) + ".",
             f"Resumo: {resumo}" if resumo else None,
+            *_linhas_do_resumo(linha, (ops[0].get("responsavel") if ops else None)),
             "",
             "Não se criou lead nova (evita duplicar): a Matilde acrescenta uma nota na oportunidade com o que a pessoa disser.",
         ) if p is not None)
