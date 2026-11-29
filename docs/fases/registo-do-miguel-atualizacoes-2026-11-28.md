@@ -16,6 +16,12 @@ Notas curtas por pedido. Sem nomes nem telefones de pessoas.
 - **Pergunta ao Miguel:** as consultoras preferem que a lead que acabou de entrar já apareça no eGO mesmo sem a pessoa ter respondido? Se não, desligamos com um interruptor (`LEAD_ENTRADA_EGO`) e volta o cron das 2 h.
 - **Por fazer (fora deste pedido):** nota na oportunidade ativa de outra lead (hoje só há email à consultora) e, se quiserem mais perto do instante, escrever no fim de cada resposta em vez de a cada 10 min. Reverter a criação à entrada: `flyctl secrets unset LEAD_ENTRADA_EGO` (volta a rede dos 10 min); as notas: `unset LEAD_NOTAS_EGO`.
 
+## #27 — Duplicados de contactos por telefone
+- **Estado:** **Em curso** · **Com quem está:** Miguel (3 perguntas abaixo; a fusão dos já existentes depende das respostas).
+- **Nota (Developer):** 29/11 Claude: a prevenção está ligada desde 26/11 e já correu 3 noites reais sem erros. A 27/11 completou 9 linhas antigas (sem `ego_link`) com o mesmo telefone em vez de criar outras: ficaram com `ego_link` e `ego_person_id`, e em 7 já não há outra linha com esse número; nas outras 2 existe outra linha com `ego_link` no mesmo número (a olhar, pode ser número partilhado). A 28 e 29/11 não houve nenhuma a completar. Continuam a nascer 5 a 16 duplicados por dia que **não se completam de propósito** (várias candidatas ou nomes sem relação): ficam contados para a fusão. Os 9 204 telefones já duplicados **não foram tocados**.
+- **Perguntas ao Miguel:** (1) em que chave o pipeline lê as linhas antigas (`(nome, criado_em)`?); (2) apagar ou só marcar os duplicados; (3) o pipeline ainda cria linhas sem `ego_link`?
+- **Reverter:** `flyctl secrets unset COMPLETAR_POR_TELEFONE --app figueirahome-scraper`; os ids das linhas completadas ficam em `ids_completados` no resumo do cron. Plano: `contactos-duplicados-por-telefone-plano.md`.
+
 ## Matilde — correções da verificação de 29/11 (sem pedido do Miguel)
 - **«Sim» ignorado:** a Matilde perguntou «Quer que lhe entre em contacto?», a pessoa disse «Sim» e ela repetiu a pergunta e voltou a pedir o nome que já tinha; nada ficou registado e a consultora não soube. Agora um «sim» curto a essa pergunta escala em código (tarefa e email à consultora, «URGENTE») e a Matilde responde «Fica registado…».
 - **«Até quarta-feira» em todas as respostas:** depois de registar uma visita, uma conversa teve ~40 respostas seguidas a acabar assim. A instrução depois do registo passa a pedir que não repita o dia e responda só ao que a pessoa perguntou.
