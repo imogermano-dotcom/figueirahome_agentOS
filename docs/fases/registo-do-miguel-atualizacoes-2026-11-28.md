@@ -38,10 +38,11 @@ Notas curtas por pedido. Sem nomes nem telefones de pessoas.
 - **Feito:** migration `0059`; commits da F2/F4/F5 e limpeza de 09/11 e 19/11; texto da `0058` atualizado a 29/11 (`5b1a00f`). Plano: `telefone-ficha-antiga-plano.md`.
 
 ## #28 — Notas pela API (reaberto a 23/11)
-- **Estado:** **Em curso** · **Com quem está:** Developer, até ver a corrida de 30/11; depois Miguel.
+- **Estado:** Pendente → **Entregue** (30/11) · **Com quem está:** Miguel (2 perguntas abaixo).
+- **Verificado 30/11 (cron 03:39):** `notas_portal.saltadas` = 27, nenhuma duplicada nova; restam 2 grupos de 29/11 (VEN_22570), anteriores à correção, por apagar com o OK do Miguel. Notas gravadas em todos os dias úteis desde 23/11; 21 e 22/11 vazios (fim de semana, não confirmado contra o eGO). **Perguntas:** (1) as 2 notas de VEN_22570 são cópias? (2) as notas do portal ficam na oportunidade ou na tarefa (26/11)?
 - **Nota (Developer):** 29/11 Claude: a importação das notas pela API corre de hora a hora sem erros (35 voltas desde 26/11) e as oportunidades novas que criou (30) não repetem nenhuma referência. Encontrei **34 notas duplicadas** em `notas` (18 a 27/11 e 16 a 28/11, nenhuma depois): a API grava a nota de hora a hora e o relatório das 03:38 trazia a 2.ª cópia da mesma nota, com `&nbsp;` e `<br>` no lugar de espaços e quebras de linha, e por isso não era reconhecida (o dedup só cobria as notas do portal com o sufixo «registado no portal»). **Corrigido:** o relatório passa a saltar qualquer nota que a API já tenha (mesma oportunidade, dia e início do texto, ignorando espaços, `&nbsp;` e `<br>`). As 34 cópias do relatório foram apagadas (ficou a da API; cópia de segurança fora do repo). Só no Supabase: no eGO as notas estavam certas.
 - **Limite:** duas notas diferentes da mesma oportunidade no mesmo dia que comecem com os mesmos 40 caracteres contam como uma; a API traz a que falte na volta seguinte.
-- **Feito:** commits `04e4191`, `c5a0343`; deploy do scraper. **Por ver:** no resumo de 30/11 03:37, `notas_portal.saltadas` e que não nasça nenhuma duplicada nova. Depois passa a Entregue (a pergunta aberta sobre as notas do portal na oportunidade ou na tarefa mantém-se, ver 26/11).
+- **Feito:** commits `04e4191`, `c5a0343`; deploy do scraper. **Visto a 30/11:** ver acima, passa a Entregue (a pergunta aberta sobre as notas do portal na oportunidade ou na tarefa mantém-se, ver 26/11).
 
 ## #27 — Duplicados de contactos por telefone
 - **Estado:** **Em curso** · **Com quem está:** Miguel (3 perguntas abaixo; a fusão dos já existentes depende das respostas).
