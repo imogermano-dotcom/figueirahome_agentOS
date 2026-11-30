@@ -55,3 +55,11 @@ Notas curtas por pedido. Sem nomes nem telefones de pessoas.
 - **«Até quarta-feira» em todas as respostas:** depois de registar uma visita, uma conversa teve ~40 respostas seguidas a acabar assim. A instrução depois do registo passa a pedir que não repita o dia e responda só ao que a pessoa perguntou.
 - **Língua:** a mesma conversa decorreu em inglês e a Matilde respondia em português (não havia regra de língua). O prompt passa a mandar responder na língua da pessoa e a não voltar a pedir o nome que vem na primeira mensagem.
 - **Feito:** commit `7f00d76`, deploy v270 e prompt gravado a 29/11. **Por ver:** nas próximas conversas, se o «sim» escala, se responde em inglês a quem escreve em inglês e se acabam as despedidas repetidas (sem ensaio com o modelo real).
+
+## #50 — Link do imóvel em pré-venda (reaberto a 29/11)
+- **Pedido:** a Matilde pode sempre mandar o link `imoveis.figueirahome.pt/<ref>`, mesmo que o imóvel esteja em pré-venda e fora do site. Caso real de 28/11: FH2585, a cliente pediu o vídeo e a Matilde respondeu «não tenho o link disponível».
+- **Definição (30/11, do utilizador):** pré-venda = imóvel **Disponível** fora do site da Figueira Home, para quem quer comprar. Responde à pergunta de 26/10.
+- **Causa:** o `link_imovel` só dava link a imóveis publicados e a ferramenta da ficha dizia «não tens ficha nem link para partilhar» a um Disponível fora do site.
+- **Verificado no browser (30/11):** a página do FH2585 abre por link direto (fotos, preço, visita 360°). Dois Reservados (FH1739, FH2519) dão «Imóvel não encontrado».
+- **Feito:** `link_imovel` dá o link a um Disponível fora do site; Reservado, Vendido, Arrendado, Retirado, Em Prospecção e Por validar continuam sem link, com a explicação do estado (o site não os mostra). Commit `4298363`, deploy a 30/11. Ensaio com o modelo real: 12/12 com link no FH2585 (vídeo, fotos, link), 4/4 sem link no Reservado. Prompt não alterado (a descrição da ferramenta já manda usar o link).
+- **Por ver:** 1.º pedido real de fotos ou vídeo de um Disponível fora do site. Se aparecer outra pré-venda que dê 404, o link falha para ela (hoje só há o FH2585). **#50 Pendente → Entregue.**
