@@ -155,9 +155,21 @@ if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
 
 
-def test_disponivel_nao_publicado_nao_diz_indisponivel(indisponivel):
-    """FH2585 (26/11): anúncio antes do site. Disponível ≠ «não está disponível»."""
+def test_disponivel_fora_do_site_da_o_link(indisponivel):
+    """#50 (29/11, FH2585): pré-venda = Disponível fora do site; a página abre por link direto."""
     r = indisponivel("Disponível")
-    assert "está disponível, mas" in r and "Nunca digas que não está disponível" in r
-    assert "não está disponível de momento" not in r
-    assert "escalar_para_humano" in r
+    assert "https://imoveis.figueirahome.pt/FH2520" in r and "Escreve este endereço" in r
+    assert "Não encontrei" not in r and "não está disponível" not in r
+
+
+@pytest.mark.parametrize("estado", ["Reservado", "Vendido", "Arrendado", "Retirado", "Em Prospecção", "Por validar"])
+def test_outros_estados_fora_do_site_nao_dao_link(indisponivel, estado):
+    """O site responde «Imóvel não encontrado» (visto em FH1739 e FH2519, Reservados)."""
+    assert "imoveis.figueirahome.pt" not in indisponivel(estado)
+
+
+def test_ficha_de_disponivel_fora_do_site_nao_diz_indisponivel(monkeypatch):
+    """FH2585 (26/11): sem ficha, mas Disponível ≠ «não está disponível»; o link vem de `link_imovel`."""
+    monkeypatch.setattr(tools, "_por_referencia", lambda c, ref, apenas_publicados=True: {"imovel_ref": "FH2520", "disponibilidade": "Disponível"})
+    r = tools._estado_nao_publicado("FH2520")
+    assert "Nunca digas que não está disponível" in r and "link_imovel" in r and "escalar_para_humano" in r

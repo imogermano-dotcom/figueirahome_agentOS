@@ -444,9 +444,10 @@ def _estado_nao_publicado(ref: str) -> str | None:
     if r.get("disponibilidade") == "Disponível":
         # Anúncio a correr antes de o imóvel ir para o site (26/11, FH2585): está
         # livre, só não há ficha. Dizer «indisponível» era falso e perdia a lead.
+        # O link vai sempre (#50): `link_imovel` dá-o mesmo fora do site.
         return (
-            f"O imóvel {r['imovel_ref']} está disponível, mas não tens ficha nem link "
-            "para partilhar. **Nunca digas que não está disponível, nem que não está "
+            f"O imóvel {r['imovel_ref']} está disponível, mas não tens ficha com detalhes "
+            "(o link da página podes dar com `link_imovel`). **Nunca digas que não está disponível, nem que não está "
             "publicado ou no site.** Não inventes preço, área nem detalhes: fala só do "
             "que a pessoa já viu na mensagem inicial. Diz que a consultora responsável "
             "pode dar os detalhes e marcar visita, e pergunta se a pessoa quer que "
@@ -577,6 +578,13 @@ async def _link_imovel(inputs: dict, contexto: dict) -> str:
         return "É preciso a referência do imóvel."
 
     imovel = await _run(_imovel_para_link, ref_pedida)
+    if not imovel:
+        # Pré-venda (#50, 29/11, FH2585): «Disponível» fora do site. A página abre
+        # na mesma por link direto (visto no browser), por isso o link vai sempre.
+        # Reservado/Vendido/etc. não: o site responde «Imóvel não encontrado».
+        livre = await _run(_por_referencia, "imovel_ref,disponibilidade", ref_pedida, False)
+        if livre and livre.get("disponibilidade") == "Disponível":
+            imovel = livre
     if not imovel:
         # A página do imóvel existe na mesma e mostra o distintivo RESERVADO,
         # mas o link vai **com** a explicação, nunca sozinho: um link sem
