@@ -24,6 +24,12 @@ from app.agents.broker.guards import precisa_de_pessoa  # noqa: E402
     ("Gostava de falar com uma pessoa, não com um robô", "mensagem para a equipa"),
     ("Quero fazer uma proposta de 250 mil euros pelo FH2572", "proposta de compra"),
     ("Estou muito desiludido, ninguém me responde há uma semana", "reclamação"),
+    ("Vou ao escritório na quarta-feira", "vem ao escritório"),
+    ("Quero passar aí no escritório", "vem ao escritório"),
+    ("Vou aí amanhã de manhã", "vem ao escritório"),
+    ("Posso ir à agência?", "vem ao escritório"),
+    ("I will come to your office on Wednesday", "vem ao escritório"),
+    ("Thank you I will come your office Wednesday ok", "vem ao escritório"),
     ("Quero apresentar uma reclamação", "reclamação"),
 ])
 def test_deteta_o_que_precisa_de_uma_pessoa(texto, motivo):
@@ -33,6 +39,7 @@ def test_deteta_o_que_precisa_de_uma_pessoa(texto, motivo):
 @pytest.mark.parametrize("texto", [
     "Quero saber mais sobre o T3 em Buarcos", "Olá, bom dia", "Que imóveis têm para comprar na Figueira da Foz até 200 mil?",
     "Queria visitar o FH2572 no sábado de manhã", "Qual o preço?", "Obrigado, até breve", "Tenho um orçamento de 250 mil", "", None,
+    "Onde fica o escritório?", "Qual o horário da agência?", "Quero visitar o apartamento FH2588", "I want to visit the apartment", "Can I see the photos?",
 ])
 def test_nao_dispara_em_conversa_normal(texto):
     assert precisa_de_pessoa(texto) is None

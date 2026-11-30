@@ -228,6 +228,12 @@ _VISITA_COMBINADA = re.compile(
     r"|\bamanh[ãa]\b[^.?!]{0,30}\b\d{1,2}[h:]\d{0,2}[^.?!]{0,60}\bvisit\w*"
     r"|\b\d{1,2}[h:]\d{2}\b[^.?!]{0,40}\bvisita\b", re.I)
 _PROPRIETARIO = re.compile(r"\bsou (o|a) (propriet[áa]ri[oa]|dono|dona)\b", re.I)
+# C10 (29/11): «I will come your office Wednesday» ficou sem registo e a equipa não soube que a pessoa vinha. É pedido de contacto, não visita a um imóvel.
+_VAI_AO_ESCRITORIO = re.compile(
+    r"\b(vou|vamos|venho|vimos|irei|passo|passarei|posso (ir|passar)|quero (ir|passar)|queria (ir|passar)|gostava de (ir|passar)|gostaria de (ir|passar))\b"
+    r"[^.?!]{0,25}\b(escrit[óo]rio|ag[êe]ncia)\b"
+    r"|\b(ir|passar|passo|vou|venho)( por)? (a[ií]|c[áa])\b"
+    r"|\b(come|coming|visit|drop by|stop by|pass by|go)\b[^.?!]{0,20}\b(your|the) (office|agency)\b", re.I)
 
 
 # C6 (29/11): a Matilde perguntou «Quer que lhe entre em contacto?», a pessoa disse «Sim» e ela voltou a perguntar (e a pedir o nome que já tinha),
@@ -253,6 +259,8 @@ def precisa_de_pessoa(texto: str | None) -> str | None:
         return "proposta de compra"
     if _RECLAMACAO.search(t):
         return "reclamação"
+    if _VAI_AO_ESCRITORIO.search(t):
+        return "vem ao escritório"
     if _PEDE_PESSOA.search(t) or _VISITA_COMBINADA.search(t) or _PROPRIETARIO.search(t):
         return "mensagem para a equipa"
     return None
