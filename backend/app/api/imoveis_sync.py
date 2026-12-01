@@ -9,6 +9,7 @@ from app.config import settings
 from app.db.supabase_client import get_supabase
 from app.integrations.imoveis_sync import (
     sync_egorealestate_api, sync_egorealestate_crm, sync_imoveis_incremental, sync_imoveis_todos, sync_morada_gps,
+    sync_ficha,
 )
 from app.notificacoes import falha_de_sync
 
@@ -108,6 +109,18 @@ async def sync_comissoes_endpoint(dry: bool = True, acesso=Depends(require_sync_
         except Exception:
             logger.exception("Falha a gravar o log do sync das comissões (o sync correu)")
     return resumo
+
+
+@router.post("/imoveis/sync/ficha-extra")
+async def sync_ficha_endpoint(dry: bool = True, acesso=Depends(require_sync_access)):
+    """Pedido #52: preenche IMI, condomínio, periodicidade (só mensal) e ano de construção vazios pela API nova. **Só conta por omissão**; escrever = `?dry=0`."""
+    origem = "cron" if acesso == "sync-secret" else "manual"
+    try:
+        return await sync_ficha(origem, dry)
+    except Exception as e:
+        logger.exception("Falha a preencher a ficha dos imóveis")
+        await falha_de_sync("egorealestate_ficha", "imóveis (IMI, condomínio e ano)", origem, repr(e))
+        raise HTTPException(status_code=502, detail="Falha a preencher a ficha dos imóveis.")
 
 
 @router.post("/imoveis/sync/morada-gps")

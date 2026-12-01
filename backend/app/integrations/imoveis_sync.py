@@ -5,6 +5,7 @@
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -889,6 +890,101 @@ async def sync_morada_gps(origem: str = "manual", dry: bool = True, api: dict[st
     return resumo
 
 
+_FEATURE_ANO_CONSTRUCAO = 335  # característica «Ano de construção» do eGO: vem como data (`1997-11-07 12:00:00`)
+_PERIODICIDADE_MENSAL = 1  # confirmado pela ficha do portal; o código 3 não está decifrado, não se grava (#52)
+_CAMPOS_FICHA = ("imi_valor", "condominio_valor", "condominio_periodicidade", "ano_construcao")
+
+
+def _numero_positivo(v) -> float | None:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def valores_da_ficha(item: dict) -> dict:
+    """IMI, condomínio, periodicidade e ano do prédio de um registo da API nova. Só devolve o que tem valor válido."""
+    v = {}
+    if (imi := _numero_positivo(item.get("imi"))) is not None:
+        v["imi_valor"] = imi
+    if (cond := _numero_positivo(item.get("condominiumPrice"))) is not None:
+        v["condominio_valor"] = cond
+    if item.get("condominiumPeriodicity") == _PERIODICIDADE_MENSAL:
+        v["condominio_periodicidade"] = _PERIODICIDADE_MENSAL
+    for f in item.get("features") or []:
+        if f.get("featureId") == _FEATURE_ANO_CONSTRUCAO:
+            m = re.match(r"(\d{4})", str(f.get("value") or ""))
+            if m and 1800 <= int(m.group(1)) <= datetime.now().year + 2:
+                v["ano_construcao"] = int(m.group(1))
+            break
+    return v
+
+
+def planear_ficha(api: dict[str, dict], existentes: dict[str, dict]) -> dict:
+    """Pedido #52. **Só preenche campos vazios** (também em `fonte='manual'`; nunca troca o que lá está). `valores` =
+    `{ref: {coluna: valor}}`; `diferem` conta os campos em que a BD tem outro valor (não se escrevem)."""
+    r = {"valores": {}, "no_ego_e_bd": 0, "preencher": {c: 0 for c in _CAMPOS_FICHA}, "diferem": 0}
+    for ref, item in api.items():
+        atual = existentes.get(ref)
+        if atual is None:
+            continue
+        r["no_ego_e_bd"] += 1
+        v = {}
+        for coluna, valor in valores_da_ficha(item).items():
+            if atual.get(coluna) is None:
+                v[coluna] = valor
+                r["preencher"][coluna] += 1
+            elif float(atual[coluna]) != float(valor):
+                r["diferem"] += 1
+        if v:
+            r["valores"][ref] = v
+    return r
+
+
+async def sync_ficha(origem: str = "manual", dry: bool = True, api: dict[str, dict] | None = None,
+                     registar: bool = True, refs: list[str] | None = None) -> dict:
+    """Pedido #52: preenche IMI, condomínio, periodicidade (só mensal) e ano de construção vazios em `imoveis` a partir
+    da API nova. `dry=True` por omissão. Cada coluna escreve-se com a condição «ainda vazia». `refs` restringe a leitura
+    da BD (o incremental só tem uns poucos imóveis)."""
+    from app.integrations import ego_api
+
+    if api is None:
+        api = ego_api.um_por_referencia(await _run(ego_api.todos_os_imoveis))
+    cols = ",".join(["imovel_ref", *_CAMPOS_FICHA])
+
+    def _ler():
+        linhas = []
+        if refs is not None:
+            for i in range(0, len(refs), 200):
+                linhas += get_supabase().table("imoveis").select(cols).in_("imovel_ref", refs[i:i + 200]).execute().data
+            return linhas
+        inicio = 0
+        while True:
+            lote = get_supabase().table("imoveis").select(cols).range(inicio, inicio + 999).execute().data
+            linhas += lote
+            inicio += 1000
+            if len(lote) < 1000:
+                return linhas
+
+    existentes = {x["imovel_ref"]: x for x in await _run(_ler)}
+    plano = planear_ficha(api, existentes)
+    valores = plano.pop("valores")
+    resumo = {"dry": dry, "imoveis_a_atualizar": len(valores), **plano, "atualizados": 0, "erros": 0}
+    if not dry:
+        for ref, v in valores.items():
+            try:
+                for coluna, valor in v.items():
+                    await _run(get_supabase().table("imoveis").update({coluna: valor}).eq("imovel_ref", ref).is_(coluna, "null").execute)
+                resumo["atualizados"] += 1
+            except Exception:
+                logger.exception("Falha a preencher a ficha de %s", ref)
+                resumo["erros"] += 1
+        if registar:
+            await _log_execucao("egorealestate_ficha", resumo, [], origem)
+    return resumo
+
+
 async def sync_imoveis_todos(origem: str = "manual", dry: bool = False) -> dict:
     """Traz para `imoveis` os imóveis de TODOS os estados (a Web API só dá os publicados). Nunca apaga linhas e não
     escreve em imóveis que a Web API vê nem em `fonte='manual'`. `dry=True` só conta."""
@@ -951,6 +1047,12 @@ async def sync_imoveis_todos(origem: str = "manual", dry: bool = False) -> dict:
     except Exception as e:
         logger.exception("Falha a preencher morada e GPS no sync diário")
         resumo["morada_gps"] = {"erro": repr(e)}
+    try:  # idem para IMI, condomínio e ano do prédio (#52)
+        fi = await sync_ficha(origem, dry, api, registar=False)
+        resumo["ficha"] = {k: fi[k] for k in ("imoveis_a_atualizar", "atualizados", "erros")}
+    except Exception as e:
+        logger.exception("Falha a preencher a ficha dos imóveis no sync diário")
+        resumo["ficha"] = {"erro": repr(e)}
     if not dry:
         await _log_execucao("egorealestate_imoveis_todos", resumo, [], origem)
     return resumo
@@ -1036,6 +1138,13 @@ async def sync_imoveis_incremental(origem: str = "manual", dry: bool = False) ->
             except Exception:
                 logger.exception("Falha a atualizar o imóvel %s (incremental)", ref)
                 resumo["erros"] += 1
+        try:  # IMI, condomínio e ano nos inseridos e alterados (#52); uma falha aqui não pára o ponto de partida
+            if refs:
+                fi = await sync_ficha(origem, dry, api, registar=False, refs=refs)
+                resumo["ficha"] = {k: fi[k] for k in ("imoveis_a_atualizar", "atualizados", "erros")}
+        except Exception as e:
+            logger.exception("Falha a preencher a ficha dos imóveis (incremental)")
+            resumo["ficha"] = {"erro": repr(e)}
         resumo["duracao_s"] = round((datetime.now(timezone.utc) - agora).total_seconds(), 1)
         if resumo["erros"] == 0:  # o ponto de partida só avança numa corrida sem erros: a seguinte repete a janela
             await _log_execucao(TIPO_INCREMENTAL, resumo, [], origem)
