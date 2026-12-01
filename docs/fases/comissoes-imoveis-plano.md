@@ -92,8 +92,13 @@ angariador e vendedor recebem a sua % sobre essa comissão). Imóveis novos ou a
 
 Reverter: `enabled:false` no cron e reverter o commit; as colunas escritas mantêm-se (são as do eGO), e as 68 manuais têm cópia na migração de 14/10.
 
-## Decisões por tomar
+## Decisões (01/12, resposta do utilizador às 3 perguntas)
 
-1. **Escopo:** Disponível, Vendido e Arrendado (751), com os 52 Reservados de fora porque o CRM não os filtra? Os restantes (Prospecção, Retirado, Por validar) não geram comissão.
-2. **Arrendamento:** gravar pelo estado do imóvel (sem migration) ou acrescentar colunas de arrendamento à `imoveis`?
-3. **Origem:** confirmar com o Miguel que 6 casas = omissão do eGO e 2 casas = escrito à mão (confere com as 68 gravadas a 14/10).
+1. **Escopo:** Disponível, Vendido e Arrendado (751). Os 52 Reservados ficam de fora por agora (o CRM não os filtra); entram quando passam a Vendido ou Arrendado.
+2. **Arrendamento:** pelo estado do imóvel, sem migration (Arrendado grava as colunas de arrendamento; os outros as de venda).
+3. **Origem:** confirmado: 6 casas = omissão do eGO (`comissao_origem` vazia); 2 casas ou € = escrito à mão (`'manual'`).
+
+## Estado (01/12)
+
+Feito e em produção: módulo `scraper/comissoes.py` (`d73489b`), endpoint do scraper `/run/imoveis-comissoes`, endpoint do backend `/api/imoveis/sync/comissoes` (`3246960`, dry por omissão), cron `sync-comissoes`
+**desligado** (05:47 UTC). `dry` em produção pelo backend: 751 referências, 639 a atualizar, 2 manuais novos, 1 que difere, 0 erros, ~91 s. **Falta:** a primeira passagem real (`?dry=0`, com OK), ligar o cron e a verificação do Miguel.
