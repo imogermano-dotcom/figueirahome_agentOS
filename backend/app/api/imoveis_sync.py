@@ -1,9 +1,11 @@
 import asyncio
 import logging
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import require_auth, require_sync_access
+from app.config import settings
 from app.db.supabase_client import get_supabase
 from app.integrations.imoveis_sync import (
     sync_egorealestate_api, sync_egorealestate_crm, sync_imoveis_incremental, sync_imoveis_todos, sync_morada_gps,
@@ -70,6 +72,42 @@ async def sync_imoveis_incremental_endpoint(dry: bool = False, acesso=Depends(re
             recente = []
         await falha_de_sync("egorealestate_imoveis_incremental", "imóveis (incremental)", "manual" if recente else origem, repr(e))
         raise HTTPException(status_code=502, detail="Falha a sincronizar os imóveis alterados.")
+
+
+async def _scraper_comissoes(dry: bool) -> dict:
+    async with httpx.AsyncClient(timeout=300) as client:
+        resp = await client.post(
+            f"{settings.scraper_service_url}/run/imoveis-comissoes", params={"dry": "true" if dry else "false"},
+            headers={"X-Scraper-Secret": settings.scraper_service_secret},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+@router.post("/imoveis/sync/comissoes")
+async def sync_comissoes_endpoint(dry: bool = True, acesso=Depends(require_sync_access)):
+    """Comissões por imóvel pelo relatório do eGO CRM, via scraper (pedido #41, `docs/fases/comissoes-imoveis-plano.md`). **Dry-run por
+    omissão** (`?dry=0` grava, é o que o cron faz); ~90 s."""
+    origem = "cron" if acesso == "sync-secret" else "manual"
+    if not settings.scraper_service_url or not settings.scraper_service_secret:
+        raise HTTPException(status_code=502, detail="SCRAPER_SERVICE_URL/SECRET não configurados.")
+    try:
+        resumo = await _scraper_comissoes(dry)
+    except httpx.HTTPStatusError as e:
+        logger.error("Scraper devolveu erro no sync das comissões: %s", e.response.text[:300])
+        await falha_de_sync("egorealestate_comissoes", "comissões dos imóveis", origem, e.response.text)
+        raise HTTPException(status_code=502, detail=e.response.text[:300])
+    except Exception as e:
+        logger.exception("Falha ao contactar o serviço de scraping das comissões")
+        await falha_de_sync("egorealestate_comissoes", "comissões dos imóveis", origem, repr(e))
+        raise HTTPException(status_code=502, detail="Falha ao contactar o serviço de scraping.")
+    if not dry:
+        try:
+            await asyncio.get_event_loop().run_in_executor(None, lambda: get_supabase().table("agente_sync_log").insert(
+                {"tipo": "egorealestate_comissoes", "resumo": resumo, "origem": origem}).execute())
+        except Exception:
+            logger.exception("Falha a gravar o log do sync das comissões (o sync correu)")
+    return resumo
 
 
 @router.post("/imoveis/sync/morada-gps")

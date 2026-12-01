@@ -287,6 +287,56 @@ def test_endpoint_falha_devolve_502_e_avisa(monkeypatch):
     assert c.post("/api/imoveis/sync/egorealestate/todos").status_code == 502 and len(avisos) == 1
 
 
+# ── comissões (pedido #41): o endpoint chama o scraper ───────────────────────────
+
+def _cliente_comissoes(monkeypatch, resultado=None, falha=None):
+    chamadas, avisos, logs = [], [], []
+
+    async def _scraper(dry):
+        chamadas.append(dry)
+        if falha:
+            raise falha
+        return resultado
+
+    async def _aviso(*a, **k):
+        avisos.append(a)
+
+    class _Sb:
+        def table(self, t):
+            logs.append(t)
+            return self
+
+        def insert(self, v):
+            logs.append(v["tipo"])
+            return self
+
+        def execute(self):
+            return None
+
+    monkeypatch.setattr(api_sync, "_scraper_comissoes", _scraper)
+    monkeypatch.setattr(api_sync, "falha_de_sync", _aviso)
+    monkeypatch.setattr(api_sync, "get_supabase", lambda: _Sb())
+    monkeypatch.setattr(api_sync.settings, "scraper_service_url", "http://scraper")
+    monkeypatch.setattr(api_sync.settings, "scraper_service_secret", "s")
+    app = FastAPI()
+    app.include_router(api_sync.router)
+    app.dependency_overrides[require_sync_access] = lambda: "sync-secret"
+    return TestClient(app), chamadas, avisos, logs
+
+
+def test_comissoes_e_dry_por_omissao_e_so_regista_quando_grava(monkeypatch):
+    c, chamadas, _, logs = _cliente_comissoes(monkeypatch, resultado={"a_atualizar": 3})
+    assert c.post("/api/imoveis/sync/comissoes").json() == {"a_atualizar": 3}
+    assert chamadas == [True] and logs == [], "dry não deixa registo"
+    assert c.post("/api/imoveis/sync/comissoes?dry=0").status_code == 200
+    assert chamadas == [True, False] and "egorealestate_comissoes" in logs
+
+
+def test_comissoes_falha_do_scraper_devolve_502_e_avisa(monkeypatch):
+    c, _, avisos, logs = _cliente_comissoes(monkeypatch, falha=RuntimeError("scraper em baixo"))
+    assert c.post("/api/imoveis/sync/comissoes?dry=0").status_code == 502 and len(avisos) == 1 and logs == []
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
 
