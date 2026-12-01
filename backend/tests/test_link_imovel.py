@@ -173,3 +173,15 @@ def test_ficha_de_disponivel_fora_do_site_nao_diz_indisponivel(monkeypatch):
     monkeypatch.setattr(tools, "_por_referencia", lambda c, ref, apenas_publicados=True: {"imovel_ref": "FH2520", "disponibilidade": "Disponível"})
     r = tools._estado_nao_publicado("FH2520")
     assert "Nunca digas que não está disponível" in r and "link_imovel" in r and "escalar_para_humano" in r
+
+
+def test_ficha_de_pre_venda_da_zona_e_dados_publicos_sem_preco_nem_morada(monkeypatch):
+    """01/12: «Onde situa» ficava sem resposta porque a ficha não dava a freguesia. Preço e morada nunca."""
+    linha = {"imovel_ref": "FH2520", "disponibilidade": "Disponível", "natureza": "Apartamento", "quartos": 2, "casas_banho": 2,
+             "area_util": 97, "freguesia": "Tavarede", "concelho": "Figueira da Foz", "elevador": True,
+             "morada": "Rua X", "venda_preco": 240000}
+    monkeypatch.setattr(tools, "_por_referencia", lambda c, ref, apenas_publicados=True: linha)
+    r = tools._estado_nao_publicado("FH2520")
+    assert "Tavarede" in r and "T2" in r and "97" in r and "elevador" in r
+    assert "Rua X" not in r and "240000" not in r
+    assert "morada" not in tools._CAMPOS_PRE_VENDA and "preco" not in tools._CAMPOS_PRE_VENDA

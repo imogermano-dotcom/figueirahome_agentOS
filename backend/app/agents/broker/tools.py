@@ -423,6 +423,40 @@ _MOTIVO_INDISPONIVEL = {
 }
 
 
+_CAMPOS_PRE_VENDA = (
+    "imovel_ref,disponibilidade,natureza,quartos,casas_banho,area_util,concelho,freguesia,zona,conservacao,"
+    "piscina,garagem,jardim,terraco,varanda,vista_mar,vista_praia,ar_condicionado,elevador"
+)
+
+
+def _caracteristicas(r: dict) -> list[str]:
+    return [
+        nome
+        for nome, campo in (
+            ("piscina", "piscina"), ("garagem", "garagem"), ("jardim", "jardim"),
+            ("terraço", "terraco"), ("varanda", "varanda"), ("vista de mar", "vista_mar"),
+            ("vista de praia", "vista_praia"), ("ar condicionado", "ar_condicionado"),
+            ("elevador", "elevador"),
+        )
+        if r.get(campo)
+    ]
+
+
+def _dados_pre_venda(r: dict) -> str:
+    """O que a página pública mostra, sem preço nem morada (decisão de 01/12): zona, tipologia, áreas e características."""
+    d = {
+        "natureza": r.get("natureza"),
+        "tipologia": f"T{r['quartos']}" if r.get("quartos") is not None else None,
+        "casas_banho": r.get("casas_banho"),
+        "area_util_m2": r.get("area_util"),
+        "zona": r.get("freguesia") or r.get("zona") or r.get("concelho"),
+        "concelho": r.get("concelho"),
+        "conservacao": r.get("conservacao"),
+        "caracteristicas": _caracteristicas(r),
+    }
+    return json.dumps({k: v for k, v in d.items() if v not in (None, [], "")}, ensure_ascii=False, default=str)
+
+
 def _estado_nao_publicado(ref: str) -> str | None:
     """Se a referência existe mas não está publicada, o que a A1 deve dizer.
 
@@ -437,22 +471,22 @@ def _estado_nao_publicado(ref: str) -> str | None:
     Filtrar `publicado` continua certo para *oferecer* (nunca entra numa
     pesquisa) e errado para *saber*. A tool passa a saber.
     """
-    r = _por_referencia("imovel_ref,disponibilidade", ref, apenas_publicados=False)
+    r = _por_referencia(_CAMPOS_PRE_VENDA, ref, apenas_publicados=False)
     if not r:
         return None
 
     if r.get("disponibilidade") == "Disponível":
         # Anúncio a correr antes de o imóvel ir para o site (26/11, FH2585): está
-        # livre, só não há ficha. Dizer «indisponível» era falso e perdia a lead.
-        # O link vai sempre (#50): `link_imovel` dá-o mesmo fora do site.
+        # livre, só não há ficha completa. Dizer «indisponível» era falso e perdia a lead.
+        # O link vai sempre (#50): `link_imovel` dá-o mesmo fora do site. A zona e os dados
+        # da página pública vão (01/12, «Onde situa» ficava sem resposta); preço e morada não.
         return (
-            f"O imóvel {r['imovel_ref']} está disponível, mas não tens ficha com detalhes "
-            "(o link da página podes dar com `link_imovel`). **Nunca digas que não está disponível, nem que não está "
-            "publicado ou no site.** Não inventes preço, área nem detalhes: fala só do "
-            "que a pessoa já viu na mensagem inicial. Diz que a consultora responsável "
-            "pode dar os detalhes e marcar visita, e pergunta se a pessoa quer que "
-            "entre em contacto. Se aceitar, chama `escalar_para_humano` com este "
-            "`imovel_ref`. Se não, oferece-te para pesquisar imóveis semelhantes."
+            f"O imóvel {r['imovel_ref']} está disponível e ainda não está no site. Dados que podes dar: "
+            f"{_dados_pre_venda(r)}. **Nunca digas que não está disponível, nem que não está "
+            "publicado ou no site.** Não inventes preço nem outros detalhes além destes, e nunca a morada: "
+            "o preço e o resto, a consultora responsável pode dar e marcar visita. Pergunta se a pessoa quer que "
+            "entre em contacto; se aceitar, chama `escalar_para_humano` com este "
+            "`imovel_ref`. O link da página podes dar com `link_imovel`. Se não quiser, oferece-te para pesquisar imóveis semelhantes."
         )
 
     motivo = _MOTIVO_INDISPONIVEL.get(r.get("disponibilidade"))
@@ -508,16 +542,7 @@ def _ficha_imovel(inputs: dict) -> str:
         alvo = ref or morada
         return f"Não encontrei nenhum imóvel disponível para '{alvo}'."
 
-    caracteristicas = [
-        nome
-        for nome, campo in (
-            ("piscina", "piscina"), ("garagem", "garagem"), ("jardim", "jardim"),
-            ("terraço", "terraco"), ("varanda", "varanda"), ("vista de mar", "vista_mar"),
-            ("vista de praia", "vista_praia"), ("ar condicionado", "ar_condicionado"),
-            ("elevador", "elevador"),
-        )
-        if r.get(campo)
-    ]
+    caracteristicas = _caracteristicas(r)
 
     ficha = {
         "referencia": r.get("imovel_ref"),
