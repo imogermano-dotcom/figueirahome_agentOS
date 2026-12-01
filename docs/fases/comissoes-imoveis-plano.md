@@ -1,6 +1,6 @@
 # Comissões por imóvel: scraper do relatório de imóveis do eGO CRM (pedido #41, opção B)
 
-> **Plano, nada implementado (01/12/2026).** Escrito antes de código, por regra do projeto. Medições só de leitura.
+> **Plano, nada implementado (01/12/2026); fase 0 feita no mesmo dia (só leitura).** Escrito antes de código, por regra do projeto.
 > Alternativa A (esperar que a API do eGO as exponha) não custa nada e continua válida: este plano é a ponte e desliga-se quando a API as der.
 
 ## Porquê
@@ -30,6 +30,29 @@ angariador e vendedor recebem a sua % sobre essa comissão). Imóveis novos ou a
 - **Colunas e regra** já definidas pelo Miguel: `comissao_origem = 'manual'` quando o consultor escreveu o valor; vazia quando é a omissão 5/20/20 do eGO, que
   aparece com seis casas decimais.
 
+## Fase 0 (feita a 01/12, só leitura: o relatório descarregado para fora do repo, nada escrito na BD)
+
+- **O relatório `jmarques_imoveis` existe e serve.** Traz os 6 cabeçalhos: «Comissão da agência (Venda/Arrendamento)», «Comissões dos angariadores (…)», «Comissões dos
+  vendedores (…)». Não traz uma coluna só de valor fixo: o valor em € vem no mesmo campo («5000,00 €»).
+- **O sinal da origem existe.** A omissão do eGO vem com **6 casas** («5,000000 %»); um valor escrito à mão com **2** («5,00 %», «3,00 %») ou em € («5000,00 €»).
+  Contra a BD, nos 751 imóveis lidos:
+
+  | No relatório | Na BD | Imóveis |
+  |---|---|---|
+  | Manual (2 casas ou €) | `comissao_origem` = manual (as de 14/10) | 51 |
+  | Manual | origem vazia (alterados no eGO depois de 14/10) | 2 |
+  | Omissão (6 casas) | origem vazia | 662 |
+  | Sem comissão no eGO | origem vazia | 36 |
+
+  No campo da agência (venda): 617 imóveis com a BD vazia e valor no eGO (a preencher), 73 já iguais, 1 que difere (o eGO manda).
+- **Linhas repetidas, valores não:** o relatório devolve 1 linha por imóvel e por nota (1 534 linhas para 751 referências); nenhuma referência tem linhas com comissões diferentes.
+  Funde-se por referência.
+- **Volume:** Disponível 57 referências, Arrendado 44, Vendido 650 = **751**, cada estado numa descarga direta (Vendido, a maior, 903 linhas, abaixo do limite do email).
+- **Problema 1: não há filtro «Reservado».** A barra lateral só tem Disponível, Vendido, Arrendado, Em Prospecção, Retirado e Por validar (83 filtros, nenhum de reserva). Os 52 Reservados da BD
+  ficam de fora. A comissão só se calcula com o negócio ganho e nessa altura o imóvel já é Vendido ou Arrendado e entra na lista: proposta, aceitar.
+- **Problema 2: arrendamento.** Nos Arrendados a comissão que conta é a de arrendamento (agência «100,000000 %», angariador e vendedor 20%) e a de venda traz a omissão 5/20/20.
+  A `imoveis` só tem 1 coluna por pessoa: a regra antiga («venda, e se vazio arrendamento») gravaria 5% num imóvel arrendado em vez de 100%.
+
 ## Desenho
 
 1. **`scraper/imoveis_comissoes.py`** (novo, ao jeito de `tarefas.py`): login → módulo Imóveis → filtro de estado (Disponível, Reservado, Vendido,
@@ -37,10 +60,10 @@ angariador e vendedor recebem a sua % sobre essa comissão). Imóveis novos ou a
    mantém cada fatia bem abaixo de 900 linhas (Vendido 650); se algum estado a passar, fatia por data de criação como o `tarefas.fatiar`.
 2. **Mapeamento por referência** (nunca por id): `imovel_ref` ← «Referência». Percentagem: `5,000000 %` → 5.0; valor fixo em €: `comissao_agencia_valor`.
    Venda e arrendamento: a `imoveis` só tem 1 coluna de cada (decisão antiga: preferir Venda, cair em Arrendamento se vazio); mantém-se.
-3. **`comissao_origem`:** a regra do Miguel precisa de um sinal fiável para separar «escrito à mão» de «omissão». O sinal está nas casas decimais, mas o
-   `_format_comissao` do script de julho diz que **todas** vêm com seis casas. **Medir antes** (fase 0): num ficheiro real, ver se um valor manual de 3% vem
-   como `3,000000 %` e como vêm os 111 imóveis 5/20/20. Se não houver sinal, a fonte de verdade da origem é «o valor difere de 5/20/20» (e um manual
-   que seja exatamente 5/20/20 fica indistinguível: aceitável, dá o mesmo cálculo) e fica a comparar-se com as 68 manuais que já temos.
+3. **`comissao_origem` (regra confirmada na fase 0):** pelas casas decimais do campo. 6 casas = omissão do eGO (`comissao_origem` vazia); 2 casas ou valor em € = escrito à mão
+   (`'manual'`). Se o relatório trouxer um formato desconhecido, não se grava nada nesse imóvel e fica no relatório de erros do dry-run.
+   **Venda ou arrendamento pelo estado do imóvel** (proposta, a confirmar com o Miguel): Arrendado grava as colunas de arrendamento; Disponível e Vendido gravam as de venda.
+   Alternativa: colunas novas de arrendamento em `imoveis` (migration, corrida por ti) e gravar as duas.
 4. **Escrita só em `imoveis`, só nestas colunas, só em linhas que existem** (UPDATE por `imovel_ref`; nunca INSERT, nunca apaga, nunca toca noutro campo): não
    escreve `null` por cima de valor existente; as 68 manuais não se alteram sem o valor do eGO ser diferente (nesse caso o eGO manda, e fica no relatório do dry-run).
    `fonte='manual'` (4 000 linhas, cargas antigas) **também** recebe comissões: o pedido diz «para TODOS os imóveis» e só escrevemos estas colunas.
@@ -61,10 +84,8 @@ angariador e vendedor recebem a sua % sobre essa comissão). Imóveis novos ou a
 
 ## Passos, cada um com OK
 
-1. **Fase 0 (só leitura, local):** correr o `export_relatorio_imoveis.py` com o filtro dos 4 estados (nada escreve em `imoveis`; `teste_imoveis` é staging), ver
-   cabeçalhos, contagens por estado, as seis casas decimais e comparar com as 68 manuais e os 111 omissos. Resultado: confirmar o relatório e o sinal da origem.
-2. **Perguntas ao Miguel** (a levar já, em paralelo): o relatório gravado `jmarques_imoveis` ainda existe e tem as colunas 41 a 46? Chegam os imóveis com negócio
-   (Disponível, Reservado, Vendido, Arrendado), ou queres todos? Como se distingue no eGO uma comissão escrita à mão da omissão?
+1. **Fase 0: feita a 01/12** (ver acima).
+2. **Perguntas ao Miguel** (a levar já): escopo sem os Reservados; arrendamento pelo estado ou colunas novas; a regra das casas decimais (ver «Decisões por tomar»).
 3. Código, testes (mapeamento de `5,000000 %` e valor fixo, venda sobre arrendamento, cabeçalhos em falta falham, nunca escreve null por cima, nunca INSERT) e dry-run no scraper.
 4. Commit, push e deploy do scraper. Primeira passagem real com OK, comparar com as 68 manuais.
 5. Ligar o cron; registo no `CLAUDE.md` e no registo do Miguel; #41 pede a verificação dele (o «Como verificar» dele: mudar a % de um imóvel de teste no eGO e ver no sync seguinte).
@@ -73,5 +94,6 @@ Reverter: `enabled:false` no cron e reverter o commit; as colunas escritas mant�
 
 ## Decisões por tomar
 
-1. **Escopo:** os 804 imóveis com negócio, ou todos os 5 200? Recomendo os 804: os restantes não geram comissão e o relatório inteiro vai por email.
-2. **Origem:** se não houver sinal nas casas decimais, aceita-se a regra «difere de 5/20/20 = manual»?
+1. **Escopo:** Disponível, Vendido e Arrendado (751), com os 52 Reservados de fora porque o CRM não os filtra? Os restantes (Prospecção, Retirado, Por validar) não geram comissão.
+2. **Arrendamento:** gravar pelo estado do imóvel (sem migration) ou acrescentar colunas de arrendamento à `imoveis`?
+3. **Origem:** confirmar com o Miguel que 6 casas = omissão do eGO e 2 casas = escrito à mão (confere com as 68 gravadas a 14/10).
