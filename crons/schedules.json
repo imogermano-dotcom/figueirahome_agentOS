@@ -57,7 +57,7 @@
         "region": "ams",
         "command": "sh -c \"curl -sf -X POST 'https://figueirahome-agentos.fly.dev/api/imoveis/sync/comissoes?dry=0' -H \\\"X-Sync-Secret: $EGOREALESTATE_SYNC_SECRET\\\" -w '\\ntempo total: %{time_total}s\\n' --max-time 330\"",
         "command_timeout": 360,
-        "enabled": false,
+        "enabled": true,
         "config": {
             "metadata": { "fly_process_group": "cron" },
             "auto_destroy": true,

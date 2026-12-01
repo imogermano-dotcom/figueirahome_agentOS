@@ -131,7 +131,7 @@ Três tabelas de leads, de propósito: **`leads`** (`0021`, genérica), `agente_
 | `whatsapp_permissao` a `True` em **3 de 79** | ⚠️ é o gate do template; sem o Make a marcá-lo à entrada, não sai template e não há A1 |
 | Lead de compra → eGO (`InsertLead`) | ✅ recusa (20/10) e cron das 2 h (21/10) vistos com leads reais a 22–25/10; a de quem responde com interesse real criada desde 25/10 (`LEAD_INTERESSE_EGO`), por ver com uma lead real |
 
-**À espera do Miguel (estado em `docs/fases/registo-do-miguel-estado-2026-10-26.md`):** #45 (prova dos 15 min do sync incremental e o ritual de publicar/despublicar), #41 (comissões: a API não as dá; scraper do relatório `jmarques_imoveis` feito e em produção a 01/12, `dry`: 639 a atualizar; cron `sync-comissoes` DESLIGADO, falta a 1.ª passagem real `?dry=0`; Reservados fora, arrendamento pelo estado, 6 casas = omissão; `comissoes-imoveis-plano.md`), #47 (leads que respondem; destino de recrutamento e angariação), #24 (endereço do Portal), #36/#37/#46 (sem definição ou sem dependência nossa).
+**À espera do Miguel (estado em `docs/fases/registo-do-miguel-estado-2026-10-26.md`):** #45 (prova dos 15 min do sync incremental e o ritual de publicar/despublicar), #41 (comissões Entregue a 01/12: scraper do relatório `jmarques_imoveis`, 1.ª passagem real 639 imóveis, cron `sync-comissoes` LIGADO 05:47 UTC; falta a verificação dele; Reservados fora, arrendamento pelo estado; cópia antes em scratchpad; `comissoes-imoveis-plano.md`), #47 (leads que respondem; destino de recrutamento e angariação), #24 (endereço do Portal), #36/#37/#46 (sem definição ou sem dependência nossa).
 
 ### Próximos passos
 
