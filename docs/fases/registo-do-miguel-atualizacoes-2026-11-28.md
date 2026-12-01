@@ -64,3 +64,10 @@ Notas curtas por pedido. Sem nomes nem telefones de pessoas.
 - **Verificado no browser (30/11):** a página do FH2585 abre por link direto (fotos, preço, visita 360°). Dois Reservados (FH1739, FH2519) dão «Imóvel não encontrado».
 - **Feito:** `link_imovel` dá o link a um Disponível fora do site; Reservado, Vendido, Arrendado, Retirado, Em Prospecção e Por validar continuam sem link, com a explicação do estado (o site não os mostra). Commit `4298363`, deploy a 30/11. Ensaio com o modelo real: 12/12 com link no FH2585 (vídeo, fotos, link), 4/4 sem link no Reservado. Prompt não alterado (a descrição da ferramenta já manda usar o link).
 - **Por ver:** 1.º pedido real de fotos ou vídeo de um Disponível fora do site. Se aparecer outra pré-venda que dê 404, o link falha para ela (hoje só há o FH2585). **#50 Pendente → Entregue.**
+
+## Matilde — verificação de 01/12 (sem pedido do Miguel, por decidir)
+- **Nudge a quem recusou o WhatsApp:** uma pessoa respondeu «Não» ao WhatsApp no formulário, escreveu-nos ela e a Matilde respondeu em inglês; às 09:12 o nudge enviou-lhe o texto fixo em português («Ainda está interessado?…»). O nudge só trava com `nao_contactar_em`, não olha a `whatsapp_permissao` falsa nem a língua da conversa. Por decidir: saltar quem recusou, e falar na língua da última mensagem.
+- **Razão inventada para a morada:** «o proprietário não me permite divulgar a morada exacta» (FH2585). A regra é nossa; proposta: dizer só que a morada exacta é dada pela consultora na visita.
+- **Localização por responder:** a uma pergunta «onde fica?» a Matilde disse numa conversa «Tavarede» e noutra só «a consultora tem os detalhes». A zona e a freguesia são públicas, devem sair sempre.
+- **Tarefas «escalar» pendentes:** 2 (29/11 FH2585 contacto; 30/11 mensagem para a equipa), por tratar pela equipa.
+- **Sem alterações feitas.** Passam sem casos hoje: «vem ao escritório» (C10), «sim» a oferta de contacto (C2) e link em pré-venda (#50).
