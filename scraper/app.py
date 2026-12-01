@@ -3,6 +3,7 @@ import logging
 
 from fastapi import FastAPI, Header, HTTPException
 
+import comissoes
 import config
 import oportunidades_completo
 import tarefas
@@ -50,3 +51,17 @@ async def run_tarefas(x_scraper_secret: str = Header(None, alias="X-Scraper-Secr
     except Exception:
         logger.exception("Falha no sync de tarefas")
         raise HTTPException(status_code=502, detail="Falha ao correr o scraper de tarefas.")
+
+
+@app.post("/run/imoveis-comissoes")
+async def run_imoveis_comissoes(dry: bool = True, x_scraper_secret: str = Header(None, alias="X-Scraper-Secret")):
+    """Comissões por imóvel pelo relatório `jmarques_imoveis` -> `imoveis` (pedido #41, ver `comissoes.py`). Dry-run por omissão: `?dry=0` grava."""
+    _check_secret(x_scraper_secret)
+    try:
+        return await comissoes.run(headless=True, gravar_na_bd=not dry)
+    except RuntimeError as e:
+        logger.error("Falha no sync das comissões: %s", e)
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        logger.exception("Falha no sync das comissões")
+        raise HTTPException(status_code=502, detail="Falha ao correr o scraper das comissões.")

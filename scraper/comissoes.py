@@ -121,7 +121,7 @@ def planear(mapeados: dict[str, dict], existentes: dict[str, dict]) -> dict:
     return plano
 
 
-COLUNAS_BD = "imovel_ref," + ",".join(COLUNAS_COMISSAO) + ",comissao_origem"
+COLUNAS_BD = "imovel_ref,disponibilidade," + ",".join(COLUNAS_COMISSAO) + ",comissao_origem"
 
 
 def ler_existentes(supabase) -> dict[str, dict]:
@@ -147,21 +147,97 @@ def gravar(supabase, plano: dict) -> dict:
     return {"gravadas": gravadas, "erros": erros}
 
 
-def correr_ficheiros(caminhos: list, supabase, gravar_na_bd: bool = False) -> dict:
-    """Mapeia e planeia a partir de relatórios já descarregados (`.xlsx`). `gravar_na_bd=False` por omissão: dry-run."""
-    from oportunidades_completo import _parse_rows
-
-    linhas: list[dict] = []
-    for c in caminhos:
-        linhas += _parse_rows(c)[1]
+def resumir(linhas: list[dict], supabase, gravar_na_bd: bool = False, existentes: dict[str, dict] | None = None) -> dict:
+    """Mapeia, planeia e (só se `gravar_na_bd`) grava. Dry-run por omissão."""
     mapeados, contagem = fundir(linhas)
-    plano = planear(mapeados, ler_existentes(supabase))
+    existentes = existentes if existentes is not None else ler_existentes(supabase)
+    plano = planear(mapeados, existentes)
     resumo = {"linhas": len(linhas), "referencias": len(mapeados), **contagem, "a_atualizar": len(plano["atualizar"]),
               **{k: plano[k] for k in ("sem_imovel", "sem_comissao", "diferem", "manuais_novos", "revertidos", "com_erros")},
               "erros_exemplos": plano["erros"][:5], "dry": not gravar_na_bd}
     if gravar_na_bd:
         resumo.update(gravar(supabase, plano))
     return resumo
+
+
+def correr_ficheiros(caminhos: list, supabase, gravar_na_bd: bool = False) -> dict:
+    """Relatórios já descarregados (`.xlsx`), para ensaios locais."""
+    from oportunidades_completo import _parse_rows
+
+    linhas: list[dict] = []
+    for c in caminhos:
+        linhas += _parse_rows(c)[1]
+    return resumir(linhas, supabase, gravar_na_bd)
+
+
+# ── Descarga do relatório (Playwright; o mesmo mecanismo das oportunidades e das tarefas) ───────────────────────────────
+
+REPORT_NAME = "jmarques_imoveis"
+PAGE_PATH = "/egocore/realestates"
+# Estados com negócio que o CRM filtra na barra lateral. Não há filtro «Reservado» (01/12): entram quando passam a Vendido ou Arrendado.
+ESTADOS = ("Disponível", "Arrendado", "Vendido")
+CABECALHOS_OBRIGATORIOS = ("Referência", "Disponibilidade") + sum(_CABECALHOS.values(), ())
+_MIN_FRACAO = 0.8  # travão: menos do que isto dos imóveis que a BD tem nestes estados = relatório estragado, não se grava
+
+
+def verificar_cabecalhos(linhas: list[dict]) -> None:
+    """Se o eGO mudar ou apagar uma coluna do relatório, falha em vez de gravar."""
+    if not linhas:
+        raise RuntimeError("relatório de imóveis vazio")
+    falta = [h for h in CABECALHOS_OBRIGATORIOS if h not in linhas[0]]
+    if falta:
+        raise RuntimeError(f"o relatório de imóveis já não tem as colunas {falta}")
+
+
+def verificar_volume(n_referencias: int, existentes: dict[str, dict]) -> None:
+    esperados = sum(1 for r in existentes.values() if r.get("disponibilidade") in ESTADOS)
+    if esperados and n_referencias < _MIN_FRACAO * esperados:
+        raise RuntimeError(f"o relatório trouxe {n_referencias} imóveis e a BD tem {esperados} nestes estados: não se grava")
+
+
+def _filtro_estado(estado: str):
+    async def preparar(page) -> None:
+        try:  # a barra lateral chega num XHR posterior ao `networkidle`
+            await page.wait_for_function("document.querySelectorAll('span.sideTag').length >= 5", timeout=15000)
+        except Exception:
+            raise RuntimeError("a barra lateral dos imóveis não carregou em 15 s")
+        ok = await page.evaluate(
+            """(f) => { const s = Array.from(document.querySelectorAll('span.sideTag')).find(e => e.textContent.trim() === f);
+                if (!s) return false;
+                (s.querySelector('a') || s).dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, view: window}));
+                return true; }""", estado)
+        if not ok:
+            raise RuntimeError(f'filtro "{estado}" não encontrado na barra lateral dos imóveis')
+        await page.wait_for_timeout(2500)
+
+    return preparar
+
+
+async def descarregar_linhas(headless: bool = True) -> list[dict]:
+    """Uma descarga por estado (cada uma abaixo do limite do email, ~1 000 linhas) e as linhas todas juntas."""
+    from oportunidades_completo import _parse_rows, _trigger_and_download
+
+    linhas: list[dict] = []
+    for estado in ESTADOS:
+        ficheiro = await _trigger_and_download(headless=headless, report_name=REPORT_NAME, page_path=PAGE_PATH,
+                                               preparar=_filtro_estado(estado))
+        # o eGO dá o mesmo nome a todos os ficheiros: lê-se antes da descarga seguinte
+        parcial = _parse_rows(ficheiro)[1]
+        print(f"{estado}: {len(parcial)} linhas")
+        linhas += parcial
+    return linhas
+
+
+async def run(headless: bool = True, gravar_na_bd: bool = False) -> dict:
+    import config
+    from supabase import create_client
+
+    linhas = await descarregar_linhas(headless)
+    verificar_cabecalhos(linhas)
+    supabase = create_client(config.supabase_url, config.supabase_secret_key)
+    existentes = ler_existentes(supabase)
+    verificar_volume(len({str(x.get("Referência") or "").strip() for x in linhas} - {""}), existentes)
+    return resumir(linhas, supabase, gravar_na_bd, existentes)
 
 
 def demo() -> None:

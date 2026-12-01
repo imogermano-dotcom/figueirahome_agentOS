@@ -128,3 +128,27 @@ def test_gravar_so_faz_update_das_colunas_do_plano_e_uma_falha_nao_pára_as_outr
     r = c.gravar(Sb(), {"atualizar": [("A", {"comissao_agencia": 5.0}), ("MAU", {"comissao_agencia": 1.0}), ("B", {"comissao_vendedor": 20.0})]})
     assert r == {"gravadas": 2, "erros": 1} and [x[1] for x in chamadas] == ["A", "B"]
     assert all(t == "imoveis" for t, *_ in chamadas)
+
+
+# ── travões da descarga ─────────────────────────────────────────────────────────
+
+def test_cabecalhos_em_falta_falham_em_vez_de_gravar():
+    with pytest.raises(RuntimeError, match="Arrendamento"):
+        c.verificar_cabecalhos([_linha()])  # só os 3 de venda
+    completa = _linha() | {"Comissão da agência (Arrendamento)": None, "Comissões dos angariadores (Arrendamento)": None,
+                           "Comissões dos vendedores (Arrendamento)": None}
+    c.verificar_cabecalhos([completa])
+    sem = dict(completa)
+    del sem["Comissões dos vendedores (Venda)"]
+    with pytest.raises(RuntimeError, match="vendedores"):
+        c.verificar_cabecalhos([sem])
+    with pytest.raises(RuntimeError, match="vazio"):
+        c.verificar_cabecalhos([])
+
+
+def test_relatorio_com_poucos_imoveis_nao_se_grava():
+    bd = {f"X{i}": {"disponibilidade": "Vendido"} for i in range(100)} | {"P": {"disponibilidade": "Em Prospecção"}}
+    c.verificar_volume(90, bd)
+    with pytest.raises(RuntimeError, match="não se grava"):
+        c.verificar_volume(50, bd)
+
