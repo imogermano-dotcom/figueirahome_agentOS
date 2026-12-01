@@ -5,7 +5,7 @@
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -719,7 +719,7 @@ def no_site(item: dict) -> bool:
     return any(isinstance(p, dict) and p.get("websiteId") == _SITE_WEBSITE_ID for p in item.get("portals") or [])
 
 
-def planear_imoveis_todos(api: dict[str, dict], existentes: dict[str, dict]) -> dict:
+def planear_imoveis_todos(api: dict[str, dict], existentes: dict[str, dict], site_fiavel: bool | None = None) -> dict:
     """Decide o que fazer, sem tocar na BD (serve ao `dry`). `api` e `existentes` vão por `imovel_ref`.
 
     - novo → insere (`disponivel_na_api=False`);
@@ -732,7 +732,8 @@ def planear_imoveis_todos(api: dict[str, dict], existentes: dict[str, dict]) -> 
     um imóvel Disponível mas fora do site (FH2574) fica Disponível e não publicado. Se nenhum imóvel da API traz o
     site (resposta estragada), `disponivel_na_api` não se mexe."""
     nomes = nomes_por_broker(api, existentes)
-    site_fiavel = any(no_site(i) for i in api.values())
+    if site_fiavel is None:  # numa leitura parcial (incremental) pode não haver nenhum imóvel no site sem a resposta estar estragada
+        site_fiavel = any(no_site(i) for i in api.values())
     plano = {"inserir": [], "atualizar": [], "divergencias_web_api": [], "desconhecidos": 0}
     for ref, item in api.items():
         estado = ESTADO_IMOVEL.get(item.get("realestateStatusId"))
@@ -952,6 +953,94 @@ async def sync_imoveis_todos(origem: str = "manual", dry: bool = False) -> dict:
         resumo["morada_gps"] = {"erro": repr(e)}
     if not dry:
         await _log_execucao("egorealestate_imoveis_todos", resumo, [], origem)
+    return resumo
+
+
+# ── Sync incremental (pedido #45, `docs/fases/imoveis-incremental-plano.md`) ───────────────────────────────────────────
+
+TIPO_INCREMENTAL = "egorealestate_imoveis_incremental"
+_MARGEM_INCREMENTAL = timedelta(minutes=15)
+_IDADE_MAX_INCREMENTAL = timedelta(hours=24)  # sem corrida bem-sucedida há mais do que isto, o incremental não adivinha: lê tudo
+
+
+def _desde_incremental(ultimo_inicio: str | None, agora: datetime) -> str | None:
+    """`minDateAltered` (hora de Lisboa, como o `lastUpdate`): o início da última corrida bem-sucedida menos 15 min.
+    `None` = não há ponto de partida fiável (primeira corrida ou parada há mais de 24 h) e lê-se tudo."""
+    if not ultimo_inicio:
+        return None
+    from zoneinfo import ZoneInfo
+
+    inicio = datetime.fromisoformat(ultimo_inicio)
+    if agora - inicio > _IDADE_MAX_INCREMENTAL:
+        return None
+    return (inicio - _MARGEM_INCREMENTAL).astimezone(ZoneInfo("Europe/Lisbon")).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+async def sync_imoveis_incremental(origem: str = "manual", dry: bool = False) -> dict:
+    """Só os imóveis alterados no eGO desde a última corrida bem-sucedida (`minDateAltered`, ~1 s). Mesmas regras de
+    escrita do sync diário de todos os estados (`planear_imoveis_todos`): nunca apaga, nunca escreve `publicado`
+    (GENERATED), não toca em imóveis da Web API além do estado e do «no site», `manual` incluído. Sem ponto de partida
+    fiável faz a leitura completa (o sync diário). Não preenche morada e GPS: a heurística do GPS compara grupos de
+    coordenadas e numa leitura parcial tomaria o centróide por pino; fica para o sync diário."""
+    from app.integrations import ego_api
+
+    agora = datetime.now(timezone.utc)
+
+    def _ultimo():
+        r = (get_supabase().table("agente_sync_log").select("executado_em,resumo").eq("tipo", TIPO_INCREMENTAL)
+             .order("executado_em", desc=True).limit(1).execute().data)
+        return ((r[0]["resumo"] or {}).get("inicio") or r[0]["executado_em"]) if r else None
+
+    desde = _desde_incremental(await _run(_ultimo), agora)
+    if not desde:  # sem ponto de partida: a leitura completa e o seu registo (o do diário); a seguinte já parte daqui
+        resumo = await sync_imoveis_todos(origem, dry)
+        if not dry:
+            await _log_execucao(TIPO_INCREMENTAL, {"inicio": agora.isoformat(), "desde": None, "completa": True,
+                                                   "erros": resumo.get("erros", 0)}, [], origem)
+        return resumo
+    lista = await _run(lambda: ego_api.todos_os_imoveis(desde=desde))
+    refs = sorted({(i.get("reference") or "").strip() for i in lista if (i.get("reference") or "").strip()})
+    if refs:  # leitura parcial: o registo ativo da referência pode não ter vindo
+        lista = await _run(lambda: ego_api.registos_das_referencias(refs))
+    api = ego_api.um_por_referencia(lista)
+
+    def _ler():
+        linhas = []
+        for i in range(0, len(refs), 200):
+            linhas += (get_supabase().table("imoveis")
+                       .select("imovel_ref,fonte,disponibilidade,disponivel_na_api,ego_atualizado_em,angariador")
+                       .in_("imovel_ref", refs[i:i + 200]).execute().data)
+        return linhas
+
+    existentes = {r["imovel_ref"]: r for r in await _run(_ler)}
+    plano = planear_imoveis_todos(api, existentes, site_fiavel=all("portals" in i for i in api.values()))
+    resumo = {"dry": dry, "inicio": agora.isoformat(), "desde": desde, "lidos": len(api), "a_inserir": len(plano["inserir"]),
+              "a_atualizar": len(plano["atualizar"]), "desconhecidos": plano["desconhecidos"],
+              "divergencias_web_api": plano["divergencias_web_api"], "inseridos": 0, "atualizados": 0, "erros": 0}
+    if not dry:
+        if plano["inserir"]:
+            try:  # ignore_duplicates: se uma linha apareceu entretanto (Web API), não se escreve por cima
+                await _run(lambda: get_supabase().table("imoveis")
+                           .upsert(plano["inserir"], on_conflict="imovel_ref", ignore_duplicates=True).execute())
+                resumo["inseridos"] = len(plano["inserir"])
+            except Exception:
+                logger.exception("Falha a inserir imóveis do eGO (incremental)")
+                resumo["erros"] += len(plano["inserir"])
+        for ref, valores in plano["atualizar"]:
+            atual = existentes[ref]
+            try:  # só se a linha ainda estiver como a lemos
+                await _run(lambda ref=ref, valores=valores, atual=atual: get_supabase().table("imoveis").update(valores)
+                           .eq("imovel_ref", ref).eq("disponivel_na_api", bool(atual.get("disponivel_na_api")))
+                           .eq("disponibilidade", atual.get("disponibilidade")).execute())
+                resumo["atualizados"] += 1
+            except Exception:
+                logger.exception("Falha a atualizar o imóvel %s (incremental)", ref)
+                resumo["erros"] += 1
+        resumo["duracao_s"] = round((datetime.now(timezone.utc) - agora).total_seconds(), 1)
+        if resumo["erros"] == 0:  # o ponto de partida só avança numa corrida sem erros: a seguinte repete a janela
+            await _log_execucao(TIPO_INCREMENTAL, resumo, [], origem)
+        else:
+            raise RuntimeError(f"incremental: {resumo['erros']} erro(s) a gravar")
     return resumo
 
 

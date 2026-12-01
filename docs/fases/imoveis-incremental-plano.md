@@ -34,7 +34,7 @@ de 10 em 10 min, mas é ~16× mais pesada para nada. A app `figueirahome-agentos
    - Lê só as linhas de `imoveis` dessas referências (`in_`), não as 5 000.
    - **Reutiliza `planear_imoveis_todos`** e as mesmas escritas do sync diário (inserir os novos como não publicados; atualizar `disponibilidade`,
      `disponivel_na_api`, `ego_atualizado_em`, angariador só se vazio; só se a linha não mudou entretanto; `fonte='manual'` intocado; `publicado` nunca se escreve
-     porque é GENERATED; nunca apaga). Morada e GPS vazios só dos imóveis lidos.
+     porque é GENERATED; nunca apaga). **Morada e GPS não** (corrigido na implementação): a heurística do GPS compara grupos de coordenadas e numa leitura parcial tomaria o centróide por pino; ficam para o sync diário. Se o `desde` falhar ou a última corrida tiver mais de 24 h, lê tudo.
 4. **Endpoint** `POST /api/imoveis/sync/egorealestate/incremental` (`?dry=1`), com `require_sync_access`, como o `/todos`.
 5. **Registo e aviso:** cada corrida grava `egorealestate_imoveis_incremental` em `agente_sync_log` com `{desde, lidos, atualizados, inseridos, erros, duracao_s}`
    (144 linhas pequenas por dia). Falha de cron: `notificacoes.falha_de_sync`; **a confirmar antes de ligar** que não manda um email por corrida falhada

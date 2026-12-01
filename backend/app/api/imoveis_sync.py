@@ -5,7 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import require_auth, require_sync_access
 from app.db.supabase_client import get_supabase
-from app.integrations.imoveis_sync import sync_egorealestate_api, sync_egorealestate_crm, sync_imoveis_todos, sync_morada_gps
+from app.integrations.imoveis_sync import (
+    sync_egorealestate_api, sync_egorealestate_crm, sync_imoveis_incremental, sync_imoveis_todos, sync_morada_gps,
+)
 from app.notificacoes import falha_de_sync
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,30 @@ async def sync_imoveis_todos_endpoint(dry: bool = False, acesso=Depends(require_
         logger.exception("Falha no sync dos imóveis de todos os estados")
         await falha_de_sync("egorealestate_imoveis_todos", "imóveis (todos os estados)", origem, repr(e))
         raise HTTPException(status_code=502, detail="Falha a sincronizar os imóveis de todos os estados.")
+
+
+@router.post("/imoveis/sync/egorealestate/incremental")
+async def sync_imoveis_incremental_endpoint(dry: bool = False, acesso=Depends(require_sync_access)):
+    """Só os imóveis alterados no eGO desde a última corrida (pedido #45; cron de 10 em 10 min). `?dry=1` lê e compara sem escrever."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.db.supabase_client import get_supabase
+
+    origem = "cron" if acesso == "sync-secret" else "manual"
+    try:
+        return await sync_imoveis_incremental(origem, dry)
+    except Exception as e:
+        logger.exception("Falha no sync incremental dos imóveis")
+        # 144 corridas por dia: um email por falha seria ruído. Só avisa se não houve outro erro na última hora
+        # (o resto fica no log); uma avaria que dure mais de uma hora volta a avisar.
+        try:
+            desde = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+            recente = (get_supabase().table("agente_sync_log").select("executado_em").eq("tipo", "egorealestate_imoveis_incremental_erro")
+                       .gte("executado_em", desde).limit(1).execute().data)
+        except Exception:
+            recente = []
+        await falha_de_sync("egorealestate_imoveis_incremental", "imóveis (incremental)", "manual" if recente else origem, repr(e))
+        raise HTTPException(status_code=502, detail="Falha a sincronizar os imóveis alterados.")
 
 
 @router.post("/imoveis/sync/morada-gps")
