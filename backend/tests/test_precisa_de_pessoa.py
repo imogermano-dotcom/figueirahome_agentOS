@@ -129,3 +129,50 @@ def test_nota_da_visita_registada_proibe_repetir_o_dia_a_cada_resposta():
     """C3 (29/11): 40 respostas seguidas a acabar em «Até quarta-feira, <nome>!»."""
     nota = engine._nota_de_estado([], ["pedir_visita"])
     assert "não o repitas" in nota and "até <dia>" in nota and "responde só ao que a pessoa perguntou" in nota
+
+
+# ── Rede na voz (02/12, voz-rede-em-codigo-plano.md) ─────────────────────────────────────────────────────────────────────────
+
+OFERTA_VOZ = "Com um orçamento de 300 mil euros, um consultor vai identificar as melhores opções. Um consultor pode ligar-lhe para este mesmo número?"
+CTX_VOZ = {**CTX, "canal": "voz"}
+
+
+@pytest.mark.parametrize("msg", ["Sim, pode ligar.", "Sim, o corretor pode me ligar para este número.", "Sim, pode.", "Sim, prefiro."])
+def test_voz_sim_a_pergunta_da_chamada_e_pedido_de_contacto(msg):
+    from app.agents.broker import guards
+    assert guards.aceitou_contacto(msg, OFERTA_VOZ, "voz") is True
+
+
+def test_voz_aceita_mais_palavras_que_o_texto_e_nao_aceita_outras_perguntas():
+    from app.agents.broker import guards
+    msg = "Sim, o corretor pode me ligar para este número."
+    assert guards.aceitou_contacto(msg, OFERTA_VOZ, "whatsapp") is False  # 30 caracteres no texto
+    assert guards.aceitou_contacto("Sim, moradia.", "Que tipologia procura, apartamento ou moradia?", "voz") is False
+    assert guards.aceitou_contacto("Não quero muito esse número.", OFERTA_VOZ, "voz") is False
+
+
+def test_voz_robo_sozinho_nao_escala_mas_pedir_pessoa_sim():
+    from app.agents.broker import guards
+    assert guards.precisa_de_pessoa("Isto é um robô?", "voz") is None
+    assert guards.precisa_de_pessoa("Isto é um robô?", "whatsapp") == "mensagem para a equipa"  # o texto não muda
+    assert guards.precisa_de_pessoa("Não quero falar com um robô", "voz") == "mensagem para a equipa"
+    assert guards.precisa_de_pessoa("Quero falar com um consultor", "voz") == "mensagem para a equipa"
+
+
+@pytest.mark.parametrize("agente", ["a1_vendedor", "a2_geral", "a3_recrutamento", "a4_angariador"])
+def test_voz_rede_vale_para_os_4_assistentes_e_so_o_whatsapp_fica_com_2(chamadas, agente):
+    assert asyncio.run(engine._escalar_se_precisa("Sim, pode ligar.", agente, "voz", [], CTX_VOZ, OFERTA_VOZ)) is True
+    assert chamadas[-1][1]["motivo"] == "pedido de contacto da consultora"
+    assert asyncio.run(engine._escalar_se_precisa("Sim", agente, "whatsapp", [], CTX, OFERTA)) is (agente in ("a1_vendedor", "a2_geral"))
+
+
+def test_voz_escalada_corre_depois_da_frase_e_nao_duplica(chamadas):
+    diferir = []
+    assert asyncio.run(engine._escalar_se_precisa("Sim, pode ligar.", "a1_vendedor", "voz", [], CTX_VOZ, OFERTA_VOZ, diferir)) is True
+    assert not chamadas and len(diferir) == 1  # ainda nada: só depois de a frase sair
+    asyncio.run(diferir[0]())
+    (nome, inputs), = chamadas
+    assert nome == "escalar_para_humano" and inputs["telefone"] == "912345678"
+    # se o modelo já escalou neste turno, a rede não faz nada
+    outra = []
+    assert asyncio.run(engine._escalar_se_precisa("Sim, pode ligar.", "a1_vendedor", "voz", ["escalar_para_humano"], CTX_VOZ, OFERTA_VOZ, outra)) is False and not outra

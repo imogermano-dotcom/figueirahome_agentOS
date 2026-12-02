@@ -420,23 +420,34 @@ _TOOLS_INPUT_SEGURO = frozenset({"pesquisar_imoveis", "ficha_imovel"})
 _TOOLS_DE_REGISTO_DO_TURNO = ("escalar_para_humano", "pedir_visita", "encerrar_lead")
 
 
+_REDE_POR_CANAL = {"whatsapp": (A1, A2), "voz": (A1, A2, A3, A4)}  # a voz serve os 4 assistentes (pedido #25)
+
+
 async def _escalar_se_precisa(mensagem: str, agente: str, canal: str, tools_usadas: list[str], contexto: dict,
-                              ultima_resposta: str | None = None) -> bool:
+                              ultima_resposta: str | None = None, diferir: list | None = None) -> bool:
     """Rede em código do pedido #20: a mensagem precisa de uma pessoa e o modelo não registou nada neste turno (ensaio de
     23/11: 0–3 em 3 nos pedidos para falar com alguém e nas reclamações). Escala por ele, com a mensagem tal e qual: tarefa e
-    email às consultoras do telefone. Só no WhatsApp, na Matilde e na Maria. Nunca levanta. Devolve se escalou."""
-    if canal != "whatsapp" or agente not in (A1, A2) or any(t in _TOOLS_DE_REGISTO_DO_TURNO for t in tools_usadas):
+    email às consultoras do telefone. No WhatsApp só a Matilde e a Maria; na voz os 4 assistentes (`voz-rede-em-codigo-plano.md`).
+    Com `diferir` (voz) a escalada corre depois de a frase sair e devolve-se já «escalou». Nunca levanta. Devolve se escalou."""
+    if agente not in _REDE_POR_CANAL.get(canal, ()) or any(t in _TOOLS_DE_REGISTO_DO_TURNO for t in tools_usadas):
         return False
-    motivo = precisa_de_pessoa(mensagem) or ("pedido de contacto da consultora" if aceitou_contacto(mensagem, ultima_resposta) else None)
+    motivo = precisa_de_pessoa(mensagem, canal) or ("pedido de contacto da consultora" if aceitou_contacto(mensagem, ultima_resposta, canal) else None)
     if not motivo:
         return False
-    try:
-        await execute_tool("escalar_para_humano", {"motivo": motivo, "resumo": mensagem.strip()[:600], "telefone": contexto.get("telefone")}, contexto)
-    except Exception:
-        logger.exception("Falha na escalada em código (%s)", motivo)
-        return False
-    logger.info("Escalada em código (%s): o modelo não registou nada", motivo)
-    return True
+
+    async def _escalar() -> bool:
+        try:
+            await execute_tool("escalar_para_humano", {"motivo": motivo, "resumo": mensagem.strip()[:600], "telefone": contexto.get("telefone")}, contexto)
+        except Exception:
+            logger.exception("Falha na escalada em código (%s)", motivo)
+            return False
+        logger.info("Escalada em código (%s): o modelo não registou nada", motivo)
+        return True
+
+    if diferir is not None:
+        diferir.append(_escalar)
+        return True
+    return await _escalar()
 
 
 def _detalhe_tool(bloco: dict) -> dict:
@@ -832,10 +843,10 @@ async def _responder_sem_lock(
                 erro = f"sem_texto; {type(exc).__name__}: {exc}"[:500]
 
     ultima = next((m["content"] for m in reversed(mensagens[:-1]) if m.get("role") == "assistant" and isinstance(m.get("content"), str)), None)
-    if await _escalar_se_precisa(mensagem, agente, canal, tools_usadas, contexto, ultima):
+    if await _escalar_se_precisa(mensagem, agente, canal, tools_usadas, contexto, ultima, diferir):
         tools_usadas.append("escalar_para_humano")
         tools_detalhe.append({"nome": "escalar_para_humano", "origem": "codigo"})
-        if aceitou_contacto(mensagem, ultima) and not precisa_de_pessoa(mensagem):
+        if aceitou_contacto(mensagem, ultima, canal) and not precisa_de_pessoa(mensagem, canal):
             resposta = _RESPOSTA_ESCALADA  # o modelo não registou nada e repetia a pergunta (C6): a pessoa já disse que sim
     latencia_ms = int((time.monotonic() - inicio) * 1000)
     resposta = _sem_erro_apos_registo(resposta, tools_usadas, ja_usadas, escalados)

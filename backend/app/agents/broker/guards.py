@@ -219,9 +219,12 @@ _PROPOSTA = re.compile(r"\b(proposta|oferta|ofere[çc]o|proponho)\b[^.?!]{0,60}\
 _RECLAMACAO = re.compile(
     r"\b(reclama\w*|queixa|queixo|desiludid\w*|inadmiss[ií]vel|p[ée]ssim\w*|vergonh\w*|ningu[ée]m (me )?(responde|atende|liga)"
     r"|n[ãa]o me respond\w*|sem resposta h[áa])", re.I)
-_PEDE_PESSOA = re.compile(
+_PEDE_PESSOA_BASE = (
     r"\b(falar|passe[- ]?me|passar[- ]?me|ligar)\b[^.?!]{0,50}\b(consultor\w*|respons[áa]vel|algu[ée]m|uma pessoa|pessoa|humano|gestor\w*|diretor|director)\b"
-    r"|\bn[ãa]o (quero|gosto de) (falar com )?(um |uma )?(rob[ôo]|bot|m[áa]quina)\b|\brob[ôo]\b", re.I)
+    r"|\bn[ãa]o (quero|gosto de) (falar com )?(um |uma )?(rob[ôo]|bot|m[áa]quina)\b")
+_PEDE_PESSOA = re.compile(_PEDE_PESSOA_BASE + r"|\brob[ôo]\b", re.I)
+# Na voz «é um robô?» não é pedido de pessoa: a saudação diz que é assistente virtual e quem liga pergunta (02/12, voz-rede-em-codigo-plano.md).
+_PEDE_PESSOA_VOZ = re.compile(_PEDE_PESSOA_BASE, re.I)
 _VISITA_COMBINADA = re.compile(
     r"\bvisita\b[^.?!]{0,60}(\b(confirm\w*|desmarc\w*|cancel\w*|adi\w*|remarc\w*|mant[ée]m)\b|\b[àa]s? \d|\b\d{1,2}[h:]\d{0,2})"
     r"|\b(confirm\w*|desmarc\w*|cancel\w*|remarc\w*)\b[^.?!]{0,40}\bvisita\b"
@@ -240,18 +243,21 @@ _VAI_AO_ESCRITORIO = re.compile(
 # sem registar nada: o pedido perdia-se. Um «sim» curto à oferta de contacto da consultora é um pedido de contacto.
 _OFERTA_DE_CONTACTO = re.compile(
     r"\b(quer|gostaria|prefere|deseja)\b[^.?!]{0,60}\b(entre|entrar|contacte|contactar|ligue|ligar|fale|falar)\b[^.?!]{0,60}\b(contacto|consigo|consultor\w*|respons[áa]vel)\b"
-    r"|\b(quer|prefere|deseja|gostaria) que (a |o )?(consultor\w*|respons[áa]vel)\b[^.?!]{0,40}\b(contacte|entre|ligue|fale)", re.I)
+    r"|\b(quer|prefere|deseja|gostaria) que (a |o )?(consultor\w*|respons[áa]vel)\b[^.?!]{0,40}\b(contacte|entre|ligue|fale)"
+    # A pergunta da voz: «Um consultor pode ligar-lhe para este mesmo número?»
+    r"|\b(consultor\w*|respons[áa]vel|corretor\w*)\b[^.?!]{0,30}\bpode\w* (ligar|contactar|entrar em contacto)", re.I)
 _AFIRMA = re.compile(r"^\s*(sim|claro|pode( ser)?|quero|por favor|com certeza|ok|okay|sff|yes)\b", re.I)
 
 
-def aceitou_contacto(mensagem: str | None, ultima_resposta: str | None) -> bool:
-    """A mensagem é um «sim» curto e a última frase da assistente oferecia o contacto da consultora."""
+def aceitou_contacto(mensagem: str | None, ultima_resposta: str | None, canal: str = "whatsapp") -> bool:
+    """A mensagem é um «sim» curto e a última frase da assistente oferecia o contacto da consultora. Na voz o «sim» vem
+    com mais palavras («Sim, o corretor pode me ligar para este número»: 46 caracteres)."""
     t = (mensagem or "").strip()
-    return bool(t and len(t) <= 30 and "?" not in t and _AFIRMA.match(t) and not _NEGACAO.search(t)
+    return bool(t and len(t) <= (60 if canal == "voz" else 30) and "?" not in t and _AFIRMA.match(t) and not _NEGACAO.search(t)
                 and _OFERTA_DE_CONTACTO.search(ultima_resposta or ""))
 
 
-def precisa_de_pessoa(texto: str | None) -> str | None:
+def precisa_de_pessoa(texto: str | None, canal: str = "whatsapp") -> str | None:
     """Motivo de escalada se a mensagem precisa de uma pessoa (proposta, reclamação, falar com alguém, visita já combinada,
     proprietário), ou `None`. Só para a rede em código: o modelo continua a ser o primeiro a decidir."""
     t = texto or ""
@@ -261,7 +267,7 @@ def precisa_de_pessoa(texto: str | None) -> str | None:
         return "reclamação"
     if _VAI_AO_ESCRITORIO.search(t):
         return "vem ao escritório"
-    if _PEDE_PESSOA.search(t) or _VISITA_COMBINADA.search(t) or _PROPRIETARIO.search(t):
+    if (_PEDE_PESSOA_VOZ if canal == "voz" else _PEDE_PESSOA).search(t) or _VISITA_COMBINADA.search(t) or _PROPRIETARIO.search(t):
         return "mensagem para a equipa"
     return None
 
