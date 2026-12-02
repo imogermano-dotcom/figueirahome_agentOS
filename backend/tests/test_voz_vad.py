@@ -33,9 +33,9 @@ def test_so_silencio_nunca_devolve_frase():
 def test_frase_so_fecha_depois_do_silencio():
     det = vad.DetetorDeFrase()
     assert _alimenta(det, [FALA] * 50) == [], "enquanto fala não há frase"
-    assert _alimenta(det, [SILENCIO] * 30) == [], "600 ms de silêncio ainda não fecham"
+    assert _alimenta(det, [SILENCIO] * 20) == [], "400 ms de silêncio ainda não fecham"
     frases = _alimenta(det, [SILENCIO] * 10)
-    assert len(frases) == 1 and len(frases[0]) >= 50 * 160, "700 ms fecham, e a frase traz a fala inteira"
+    assert len(frases) == 1 and len(frases[0]) >= 50 * 160, "550 ms fecham, e a frase traz a fala inteira"
 
 
 def test_o_silencio_final_vai_cortado_a_250_ms():

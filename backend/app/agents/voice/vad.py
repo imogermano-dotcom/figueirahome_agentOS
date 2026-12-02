@@ -13,7 +13,7 @@ from collections import deque
 from app.agents.voice.stt import LIMIAR_RMS, _ulaw2lin
 
 _BYTES_POR_MS = 8        # PCMU a 8 kHz
-FIM_DE_FRASE_MS = 700    # silêncio que fecha a frase
+FIM_DE_FRASE_MS = 550    # silêncio que fecha a frase (700 até 02/12; subir se cortar pausas: voz-fluidez-plano.md)
 MIN_FALA_MS = 150        # menos que isto é um estalido, não uma frase
 MAX_FRASE_MS = 15_000    # corta frases sem fim (ruído contínuo, monólogo)
 _PRE_ROLL_MS = 200       # o início da frase costuma estar abaixo do limiar

@@ -391,3 +391,117 @@ def test_conversa_nova_de_whatsapp_e_gravada_antes_do_modelo_e_a_de_voz_nao(moto
     antes = len(motor["payloads"])
     _turno("voz", "call-9", "olá", agente=assistants.A2, telefone="912345678")
     assert ordem[0] == ("voz", antes + 1), "na voz a gravação continua a seguir à resposta"
+
+
+# ── streaming do modelo na voz (voz-fluidez-plano.md) ─────────────────────
+
+def _sse(*eventos):
+    import json as _j
+    return [f"data: {_j.dumps(e)}" for e in eventos]
+
+
+def _fluxo_com_tool(texto, nome="guardar_dados_cliente", entrada='{"nome": "Ana"}', ordem=None):
+    ev = [
+        {"type": "message_start", "message": {"usage": {"input_tokens": 100, "cache_read_input_tokens": 50, "output_tokens": 1}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": texto[:5]}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": texto[5:]}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "t1", "name": nome, "input": {}}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": entrada[:6]}},
+        {"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": entrada[6:]}},
+        {"type": "content_block_stop", "index": 1},
+        {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 40}},
+        {"type": "message_stop"},
+    ]
+    return _sse(*ev)
+
+
+def _fluxo_so_texto(texto):
+    return _sse(
+        {"type": "message_start", "message": {"usage": {"input_tokens": 100, "output_tokens": 1}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": texto}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 9}},
+    )
+
+
+def _com_stream(monkeypatch, motor, linhas, ordem):
+    monkeypatch.setattr(engine.settings, "voz_streaming", True)
+
+    async def _gera():
+        for l in linhas:
+            if "input_json_delta" in l:
+                ordem.append("le-json")
+            yield l
+
+    async def _abrir(headers, payload):
+        ordem.append("stream")
+        assert payload["max_tokens"] and "stream" not in payload
+        return engine._FluxoModelo(_gera(), None)
+
+    monkeypatch.setattr(engine, "_abrir_fluxo", _abrir)
+
+
+def test_streaming_a_frase_sai_antes_de_ler_a_ferramenta_e_o_registo_corre_depois(monkeypatch, motor):
+    ordem = _preparar(monkeypatch, motor, [])
+    tokens = []
+    _com_stream(monkeypatch, motor, _fluxo_com_tool("Obrigada, Ana. Um consultor entra em contacto."), ordem)
+    original = engine._registar_interacao
+
+    async def _ri(dados):
+        tokens.append(dados)
+
+    monkeypatch.setattr(engine, "_registar_interacao", _ri)
+
+    async def _c():
+        r = await engine.responder("voz", "call-1", "sou a Ana", agente=assistants.A2, telefone="912345678")
+        antes = list(ordem)
+        await engine.esperar_diferidos()
+        return r, antes
+
+    r, antes = asyncio.run(_c())
+    assert r == "Obrigada, Ana. Um consultor entra em contacto."
+    assert antes == ["stream"], "a frase sai sem ter lido o JSON da ferramenta"
+    sem_repetidos = [o for i, o in enumerate(ordem) if o != "le-json" or ordem[i - 1] != "le-json"]
+    assert sem_repetidos == ["stream", "le-json", "tool:guardar_dados_cliente", "gravar"]
+    t = tokens[0]
+    assert t["tools_usadas"] == ["guardar_dados_cliente"] and t["tokens_output"] == 40 and t["tokens_cache_read"] == 50
+
+
+def test_streaming_so_texto_responde_normalmente(monkeypatch, motor):
+    ordem = _preparar(monkeypatch, motor, [])
+    _com_stream(monkeypatch, motor, _fluxo_so_texto("Boa tarde, diga-me o seu nome."), ordem)
+    r = _turno("voz", "call-1", "olá", agente=assistants.A2, telefone="912345678")
+    assert r == "Boa tarde, diga-me o seu nome." and "tool:guardar_dados_cliente" not in ordem
+
+
+def test_streaming_ferramenta_nao_diferivel_continua_e_faz_a_2a_chamada(monkeypatch, motor):
+    ordem = _preparar(monkeypatch, motor, [{"stop_reason": "end_turn", "usage": {}, "content": [{"type": "text", "text": "Marcada."}]}])
+    _com_stream(monkeypatch, motor, _fluxo_com_tool("Vou marcar.", nome="pedir_visita", entrada='{"imovel": "x"}'), ordem)
+    r = _turno("voz", "call-1", "quero visitar", agente=assistants.A1, telefone="912345678")
+    assert r == "Marcada."
+    assert ordem.index("tool:pedir_visita") < ordem.index("modelo"), "a ferramenta corre antes da 2.ª chamada, como sem streaming"
+
+
+def test_streaming_que_falha_cai_no_pedido_normal(monkeypatch, motor):
+    ordem = _preparar(monkeypatch, motor, [{"stop_reason": "end_turn", "usage": {}, "content": [{"type": "text", "text": "Olá."}]}])
+    monkeypatch.setattr(engine.settings, "voz_streaming", True)
+
+    async def _abrir(headers, payload):
+        raise RuntimeError("rede")
+
+    monkeypatch.setattr(engine, "_abrir_fluxo", _abrir)
+    assert _turno("voz", "call-1", "olá", agente=assistants.A2, telefone="912345678") == "Olá."
+    assert ordem[0] == "modelo"
+
+
+def test_streaming_desligado_nao_toca_no_fluxo(monkeypatch, motor):
+    ordem = _preparar(monkeypatch, motor, [{"stop_reason": "end_turn", "usage": {}, "content": [{"type": "text", "text": "Olá."}]}])
+
+    async def _abrir(headers, payload):
+        raise AssertionError("não devia abrir o fluxo")
+
+    monkeypatch.setattr(engine, "_abrir_fluxo", _abrir)
+    assert _turno("voz", "call-1", "olá", agente=assistants.A2, telefone="912345678") == "Olá."

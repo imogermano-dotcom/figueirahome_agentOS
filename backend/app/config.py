@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     voz_tts: str = "Polly.Ines-Neural"  # voz do `speak` da Telnyx, ex. Azure.pt-PT-RaquelNeural
     # A voz usa o motor dos assistentes (canal `voz`) em vez do agente à parte (`voz-como-canal-plano.md`). Falso = agente antigo.
     voz_como_canal: bool = False
+    # Streaming do modelo na voz: a frase sai antes de o modelo acabar de escrever a ferramenta (`voz-fluidez-plano.md`). Falso = pedido normal.
+    voz_streaming: bool = False
 
     # Supabase — projecto único (o de Auth, `fykbo...`, foi eliminado a
     # 13/09 e integrado neste — ver docs/fases/migracao-supabase-chaves-novas-plano.md).

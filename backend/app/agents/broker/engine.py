@@ -11,6 +11,7 @@ Chamado por:
 """
 
 import asyncio
+import json
 import logging
 import time
 from datetime import datetime, timezone
@@ -593,6 +594,78 @@ async def _correr_diferido(lock: asyncio.Lock, passos: list) -> None:
         lock.release()
 
 
+class _FluxoModelo:
+    """Resposta do modelo em streaming (SSE). `ler(parar_em)` lê até ao fim ou, se já há texto, até começar uma ferramenta
+    de `parar_em`: a frase pode sair já e o resto (o JSON da ferramenta) lê-se a seguir. Só na voz (`voz-fluidez-plano.md`)."""
+
+    def __init__(self, linhas, fechar=None) -> None:
+        self._linhas, self._fechar = linhas, fechar
+        self.blocos: list[dict] = []
+        self.usage: dict = {}
+        self.stop: str | None = None
+        self._json: dict[int, str] = {}
+
+    async def ler(self, parar_em=None) -> bool:
+        """Devolve True se parou cedo (ferramenta diferível a começar, com texto já escrito)."""
+        async for linha in self._linhas:
+            if not linha.startswith("data:"):
+                continue
+            ev = json.loads(linha[5:])
+            tipo = ev.get("type")
+            if tipo == "message_start":
+                self.usage.update(ev["message"].get("usage") or {})
+            elif tipo == "content_block_start":
+                b = dict(ev["content_block"])
+                if b.get("type") == "text":
+                    b["text"] = ""
+                elif b.get("type") == "tool_use":
+                    self._json[len(self.blocos)] = ""
+                self.blocos.append(b)
+                if (parar_em and b.get("type") == "tool_use" and b.get("name") in parar_em
+                        and any(x.get("type") == "text" and x["text"].strip() for x in self.blocos)):
+                    return True
+            elif tipo == "content_block_delta":
+                d, i = ev["delta"], ev["index"]
+                if d.get("type") == "text_delta":
+                    self.blocos[i]["text"] += d.get("text", "")
+                elif d.get("type") == "input_json_delta":
+                    self._json[i] += d.get("partial_json", "")
+            elif tipo == "content_block_stop":
+                i = ev["index"]
+                if i in self._json:
+                    self.blocos[i]["input"] = json.loads(self._json[i] or "{}")
+            elif tipo == "message_delta":
+                self.stop = ev.get("delta", {}).get("stop_reason") or self.stop
+                self.usage.update(ev.get("usage") or {})
+            elif tipo == "error":
+                raise RuntimeError(f"stream: {ev.get('error')}")
+        return False
+
+    def como_resposta(self) -> dict:
+        return {"content": self.blocos, "stop_reason": self.stop, "usage": self.usage}
+
+    async def fechar(self) -> None:
+        if self._fechar:
+            await self._fechar()
+
+
+async def _abrir_fluxo(headers: dict, payload: dict) -> _FluxoModelo:
+    """Pede a resposta em streaming. O cliente fica aberto até `fechar()`: a leitura pode continuar depois de a frase sair."""
+    client = httpx.AsyncClient(timeout=60.0)
+    try:
+        resp = await client.send(client.build_request("POST", _URL, headers=headers, json={**payload, "stream": True}), stream=True)
+        resp.raise_for_status()
+    except Exception:
+        await client.aclose()
+        raise
+
+    async def _fechar() -> None:
+        await resp.aclose()
+        await client.aclose()
+
+    return _FluxoModelo(resp.aiter_lines(), _fechar)
+
+
 async def esperar_diferidos() -> None:
     """Para os testes (e para um encerramento limpo): espera pelo que ficou por fazer depois das respostas."""
     if _diferidos:
@@ -748,15 +821,56 @@ async def _responder_sem_lock(
             if tool_a_forcar and iteracao == 0:
                 payload["tool_choice"] = {"type": "tool", "name": tool_a_forcar}
 
-            try:
-                http_resp = await client.post(_URL, headers=headers, json=payload)
-                http_resp.raise_for_status()
-            except Exception as exc:
-                logger.exception("Erro na API Anthropic (%s, %s)", agente, participante)
-                erro = f"{type(exc).__name__}: {exc}"[:500]
-                break
+            data = None
+            if canal == "voz" and diferir is not None and settings.voz_streaming and iteracao == 0:
+                # Streaming: a frase sai antes de o modelo acabar de escrever a ferramenta (voz-fluidez-plano.md).
+                # Qualquer falha antes da frase cai no pedido normal.
+                fluxo = None
+                cedo = False
+                try:
+                    fluxo = await _abrir_fluxo(headers, payload)
+                    cedo = await fluxo.ler(_TOOLS_DIFERIVEIS_NA_VOZ)
+                except Exception:
+                    logger.exception("Streaming da voz falhou, pedido normal (%s)", participante)
+                    if fluxo:
+                        await fluxo.fechar()
+                    fluxo = None
+                if fluxo and cedo:
+                    nome = fluxo.blocos[-1]["name"]
+                    tools_usadas.append(nome)
+                    tools_detalhe.append({"nome": nome})
+                    resposta = " ".join(b["text"] for b in fluxo.blocos if b.get("type") == "text").strip()
+                    logger.info("Voz: frase pronta em %.1fs, a ferramenta lê-se a seguir", time.monotonic() - inicio)
 
-            data = http_resp.json()
+                    async def _registar_fluxo(fluxo=fluxo):
+                        try:
+                            await fluxo.ler()
+                            somar_usage(tokens, fluxo.usage)
+                            for b in fluxo.blocos:
+                                if b.get("type") == "tool_use":
+                                    if b["name"] in _TOOLS_DIFERIVEIS_NA_VOZ:
+                                        await execute_tool(b["name"], b.get("input", {}), contexto)
+                                    else:
+                                        logger.warning("Voz: ferramenta %s depois da frase não corre (não diferível)", b["name"])
+                        except Exception:
+                            logger.exception("Erro a ler a ferramenta depois da frase (voz)")
+                        finally:
+                            await fluxo.fechar()
+
+                    diferir.append(_registar_fluxo)
+                    break
+                if fluxo:
+                    data = fluxo.como_resposta()
+                    await fluxo.fechar()
+            if data is None:
+                try:
+                    http_resp = await client.post(_URL, headers=headers, json=payload)
+                    http_resp.raise_for_status()
+                except Exception as exc:
+                    logger.exception("Erro na API Anthropic (%s, %s)", agente, participante)
+                    erro = f"{type(exc).__name__}: {exc}"[:500]
+                    break
+                data = http_resp.json()
             somar_usage(tokens, data.get("usage"))
             blocos = data.get("content", [])
 
