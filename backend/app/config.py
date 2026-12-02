@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     voz_como_canal: bool = False
     # Streaming do modelo na voz: a frase sai antes de o modelo acabar de escrever a ferramenta (`voz-fluidez-plano.md`). Falso = pedido normal.
     voz_streaming: bool = False
+    # SSML no `speak`: pausa curta e controlada entre frases, em vez da pausa longa da voz (`voz-voz-e-pausas-plano.md`).
+    # Falso = texto simples. `voz_pausa_ms` é a pausa entre frases; `voz_ritmo` (ex. «105%») acelera a fala, vazio = normal.
+    voz_ssml: bool = False
+    voz_pausa_ms: int = 180
+    voz_ritmo: str = ""
 
     # Supabase — projecto único (o de Auth, `fykbo...`, foi eliminado a
     # 13/09 e integrado neste — ver docs/fases/migracao-supabase-chaves-novas-plano.md).

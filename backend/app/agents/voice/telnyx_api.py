@@ -1,4 +1,6 @@
 import logging
+import re
+from xml.sax.saxutils import escape
 
 import httpx
 
@@ -28,13 +30,39 @@ async def answer(call_control_id: str) -> None:
             logger.error("Telnyx answer failed: %s %s", r.status_code, r.text)
 
 
+_FIM_DE_FRASE = re.compile(r"(?<=[.!?])\s+")
+
+
+def para_ssml(texto: str, pausa_ms: int = 180, ritmo: str = "") -> str:
+    """O texto como SSML: pausa curta e fixa entre frases (a voz faz uma longa depois de cada ponto final). O ponto das
+    frases do meio sai (a pausa é o `<break>`); `?` e `!` ficam, para a entoação. Escapa o texto (`&`, `<`, `>`)."""
+    frases = [f.strip() for f in _FIM_DE_FRASE.split(texto.strip()) if f.strip()]
+    partes = []
+    for i, f in enumerate(frases):
+        ultima = i == len(frases) - 1
+        if not ultima and f.endswith("."):
+            f = f[:-1]
+        partes.append(escape(f))
+    corpo = f'<break time="{max(0, int(pausa_ms))}ms"/>'.join(partes)
+    if ritmo:
+        corpo = f'<prosody rate="{escape(ritmo, {chr(34): "&quot;"})}">{corpo}</prosody>'
+    return f"<speak>{corpo}</speak>"
+
+
 async def speak(call_control_id: str, text: str) -> None:
+    corpo = {"payload": text, "voice": settings.voz_tts, "language": _LANG}
     async with httpx.AsyncClient() as client:
-        r = await client.post(
-            f"{_BASE}/calls/{call_control_id}/actions/speak",
-            headers=_headers(),
-            json={"payload": text, "voice": settings.voz_tts, "language": _LANG},
-        )
+        url = f"{_BASE}/calls/{call_control_id}/actions/speak"
+        if settings.voz_ssml:
+            r = await client.post(
+                url, headers=_headers(),
+                json={**corpo, "payload": para_ssml(text, settings.voz_pausa_ms, settings.voz_ritmo), "payload_type": "ssml"},
+            )
+            if r.status_code < 400:
+                return
+            # A chamada nunca fica muda: se a voz não aceita SSML, repete-se em texto simples.
+            logger.error("Telnyx speak (SSML) failed, a repetir em texto: %s %s", r.status_code, r.text)
+        r = await client.post(url, headers=_headers(), json=corpo)
         if r.status_code >= 400:
             logger.error("Telnyx speak failed: %s %s", r.status_code, r.text)
 
