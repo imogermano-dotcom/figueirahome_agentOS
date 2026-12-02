@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     # P3 do mesmo plano: atualiza as oportunidades EXISTENTES pela API (a API manda nas editadas depois do relatório; senão só preenche vazios).
     # Vazio = só conta (`atualizar` no resumo da volta das notas).
     oportunidades_atualizar_api_ego: str = ""
+    # #26 (atribuicoes-plano.md): grava o histórico de responsáveis em `atribuicoes`. Vazio = só conta (`atribuicoes` no resumo da volta das notas).
+    atribuicoes_api_ego: str = ""
     # P2 de docs/fases/api-a-substituir-scraper-acelerado-plano.md: grava as visitas lidas pela API do eGO. Vazio = só conta (dry-run).
     visitas_api_ego: str = ""
     # F2: o endpoint das tarefas lê pela API do eGO em vez do scraper (docs/fases/tarefas-pela-api-plano.md). Vazio = scraper.

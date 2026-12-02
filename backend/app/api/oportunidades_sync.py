@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import require_auth, require_sync_access
 from app.config import settings
-from app.integrations import ego_api, ego_notas, ego_oportunidades, tarefas_api, visitas_api
+from app.integrations import ego_api, ego_atribuicoes, ego_notas, ego_oportunidades, tarefas_api, visitas_api
 from app.notificacoes import falha_de_sync
 from app.db.supabase_client import get_supabase
 
@@ -198,6 +198,11 @@ def reconciliar_notas() -> dict:
     except Exception:
         logger.exception("Falha a atualizar as oportunidades existentes")
         oportunidades["atualizar"] = {"erro": True}
+    try:  # histórico de responsáveis (#26); uma falha aqui (ex.: tabela em falta) não derruba as notas
+        oportunidades["atribuicoes"] = ego_atribuicoes.sincronizar(ativas, bool(settings.atribuicoes_api_ego))
+    except Exception:
+        logger.exception("Falha a sincronizar as atribuições")
+        oportunidades["atribuicoes"] = {"erro": True}
     por_gravar = ego_notas.novas((date.today() - timedelta(days=_JANELA_NOTAS_DIAS)).isoformat(), ativas)
     if not settings.notas_api_ego:
         return {"por_gravar": len(por_gravar), "gravadas": 0, "ligado": False, "oportunidades": oportunidades}

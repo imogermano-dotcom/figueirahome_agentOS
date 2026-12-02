@@ -174,10 +174,11 @@ def test_volta_das_notas_cria_as_oportunidades_antes_e_nao_cai_se_falhar(monkeyp
     monkeypatch.setattr(ego_notas, "novas", lambda desde="", ativas=None: chamadas.append(("novas", ativas)) or [])
     monkeypatch.setattr(sync.ego_oportunidades, "criar_em_falta", lambda a, g: chamadas.append(("criar", g)) or {"em_falta": 1, "criaria": 1})
     monkeypatch.setattr(sync.ego_oportunidades, "atualizar_existentes", lambda a, g: {"a_atualizar": 0})
+    monkeypatch.setattr(sync.ego_atribuicoes, "sincronizar", lambda a, g: {"abrir": 0})
     monkeypatch.setattr(settings, "oportunidades_api_ego", "")
     r = sync.reconciliar_notas()
     assert chamadas == [("criar", False), ("novas", [{"name": "VEN_1"}])], "só conta (interruptor vazio) e antes das notas; a lista lê-se uma vez"
-    assert r["oportunidades"] == {"em_falta": 1, "criaria": 1, "atualizar": {"a_atualizar": 0}}, "depois de criar, atualiza as que já existem"
+    assert r["oportunidades"] == {"em_falta": 1, "criaria": 1, "atualizar": {"a_atualizar": 0}, "atribuicoes": {"abrir": 0}}, "depois de criar, atualiza as que já existem e regista os responsáveis"
     monkeypatch.setattr(settings, "oportunidades_api_ego", "1")
     sync.reconciliar_notas()
     assert chamadas[-2] == ("criar", True)
@@ -187,6 +188,8 @@ def test_volta_das_notas_cria_as_oportunidades_antes_e_nao_cai_se_falhar(monkeyp
 
     monkeypatch.setattr(sync.ego_oportunidades, "criar_em_falta", _rebenta)
     assert sync.reconciliar_notas()["oportunidades"]["erro"] is True, "uma falha aqui não pára as notas"
+    monkeypatch.setattr(sync.ego_atribuicoes, "sincronizar", _rebenta)
+    assert sync.reconciliar_notas()["oportunidades"]["atribuicoes"] == {"erro": True}, "a tabela em falta não derruba as notas"
 
 
 def test_esqueleto_leva_a_etapa_e_a_natureza_concelho_freguesia_do_imovel():
