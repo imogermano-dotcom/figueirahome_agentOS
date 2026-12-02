@@ -176,3 +176,11 @@ def test_voz_escalada_corre_depois_da_frase_e_nao_duplica(chamadas):
     # se o modelo já escalou neste turno, a rede não faz nada
     outra = []
     assert asyncio.run(engine._escalar_se_precisa("Sim, pode ligar.", "a1_vendedor", "voz", ["escalar_para_humano"], CTX_VOZ, OFERTA_VOZ, outra)) is False and not outra
+
+
+def test_voz_oferta_partida_em_duas_frases_como_na_chamada_real():
+    from app.agents.broker.guards import aceitou_contacto
+    oferta = "Um consultor vai analisar as opções e entrar em contacto consigo. Pode ligar-lhe para este mesmo número?"
+    for msg in ("Sim, pode ligar para isso.", "Sim, pode me ligar para isso."):
+        assert aceitou_contacto(msg, oferta, "voz")
+    assert not aceitou_contacto("Sim, pode ligar para isso.", "Ficou tudo registado.", "voz")

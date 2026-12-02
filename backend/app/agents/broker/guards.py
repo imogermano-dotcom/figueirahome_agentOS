@@ -245,7 +245,9 @@ _OFERTA_DE_CONTACTO = re.compile(
     r"\b(quer|gostaria|prefere|deseja)\b[^.?!]{0,60}\b(entre|entrar|contacte|contactar|ligue|ligar|fale|falar)\b[^.?!]{0,60}\b(contacto|consigo|consultor\w*|respons[áa]vel)\b"
     r"|\b(quer|prefere|deseja|gostaria) que (a |o )?(consultor\w*|respons[áa]vel)\b[^.?!]{0,40}\b(contacte|entre|ligue|fale)"
     # A pergunta da voz: «Um consultor pode ligar-lhe para este mesmo número?»
-    r"|\b(consultor\w*|respons[áa]vel|corretor\w*)\b[^.?!]{0,30}\bpode\w* (ligar|contactar|entrar em contacto)", re.I)
+    r"|\b(consultor\w*|respons[áa]vel|corretor\w*)\b[^.?!]{0,30}\bpode\w* (ligar|contactar|entrar em contacto)"
+    # ...e a frase partida em duas, como saiu na chamada de 02/12: «...entrar em contacto consigo. Pode ligar-lhe para este mesmo número?»
+    r"|\bpode\w* (ligar-lhe|contact[áa]-lo|contact[áa]-la)\b", re.I)
 _AFIRMA = re.compile(r"^\s*(sim|claro|pode( ser)?|quero|por favor|com certeza|ok|okay|sff|yes)\b", re.I)
 
 
