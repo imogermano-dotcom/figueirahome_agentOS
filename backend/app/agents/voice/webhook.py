@@ -82,7 +82,16 @@ async def telnyx_webhook(request: Request):
             if session.terminar:
                 await telnyx_api.hangup(call_control_id)
 
+    elif event_type == "call.speak.failed":
+        logger.error("Telnyx speak.failed (voz %s, SSML %s): %s", settings.voz_tts, settings.voz_ssml, call_data.get("errors") or call_data)
+        if not await telnyx_api.repetir_fala_falhada(call_control_id):
+            session = session_mgr.get_session(call_control_id)
+            if session:  # nem o recurso funcionou: a fala não vai acabar, não ficar à espera dela
+                session.is_speaking = False
+                session.silencio_desde = time.monotonic()
+
     elif event_type == "call.hangup":
+        telnyx_api.esquecer_chamada(call_control_id)
         session = session_mgr.remove_session(call_control_id)
         if settings.voz_como_canal:
             from app.agents.broker import engine

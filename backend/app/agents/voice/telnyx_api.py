@@ -49,11 +49,18 @@ def para_ssml(texto: str, pausa_ms: int = 180, ritmo: str = "") -> str:
     return f"<speak>{corpo}</speak>"
 
 
-async def speak(call_control_id: str, text: str) -> None:
-    corpo = {"payload": text, "voice": settings.voz_tts, "language": _LANG}
+_VOZ_SEGURA = "Polly.Ines-Neural"  # a que se sabe que funciona: recurso se a configurada (`VOZ_TTS`) falhar
+_ultima_fala: dict[str, str] = {}  # por chamada: o texto do último `speak`, para o repetir se a Telnyx o rejeitar depois
+
+
+async def speak(call_control_id: str, text: str, simples: bool = False) -> None:
+    """`simples`: texto sem SSML e com a voz segura (recurso depois de um `call.speak.failed`)."""
+    corpo = {"payload": text, "voice": _VOZ_SEGURA if simples else settings.voz_tts, "language": _LANG}
+    if not simples:
+        _ultima_fala[call_control_id] = text
     async with httpx.AsyncClient() as client:
         url = f"{_BASE}/calls/{call_control_id}/actions/speak"
-        if settings.voz_ssml:
+        if settings.voz_ssml and not simples:
             r = await client.post(
                 url, headers=_headers(),
                 json={**corpo, "payload": para_ssml(text, settings.voz_pausa_ms, settings.voz_ritmo), "payload_type": "ssml"},
@@ -65,6 +72,20 @@ async def speak(call_control_id: str, text: str) -> None:
         r = await client.post(url, headers=_headers(), json=corpo)
         if r.status_code >= 400:
             logger.error("Telnyx speak failed: %s %s", r.status_code, r.text)
+
+
+async def repetir_fala_falhada(call_control_id: str) -> bool:
+    """A Telnyx aceita o `speak` (200) e rejeita depois (`call.speak.failed`: voz inexistente, SSML inválido...): a chamada
+    ficava muda. Repete a última fala em texto simples e com a voz segura, uma só vez. Devolve se repetiu."""
+    texto = _ultima_fala.pop(call_control_id, None)
+    if not texto:
+        return False
+    await speak(call_control_id, texto, simples=True)
+    return True
+
+
+def esquecer_chamada(call_control_id: str) -> None:
+    _ultima_fala.pop(call_control_id, None)
 
 
 async def parar_fala(call_control_id: str) -> None:

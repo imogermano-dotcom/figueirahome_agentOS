@@ -62,3 +62,34 @@ def test_desligado_o_speak_e_texto_simples_como_antes(monkeypatch):
     monkeypatch.setattr(telnyx_api.httpx, "AsyncClient", _cliente([200], vistos))
     asyncio.run(telnyx_api.speak("c1", "Olá. Boa tarde."))
     assert vistos == [{"payload": "Olá. Boa tarde.", "voice": settings.voz_tts, "language": "pt-PT"}]
+
+
+# ── call.speak.failed: a chamada nunca fica muda ──────────────────────────
+
+def test_fala_rejeitada_depois_repete_em_texto_simples_com_a_voz_segura(monkeypatch):
+    vistos = []
+    monkeypatch.setattr(settings, "voz_ssml", True)
+    monkeypatch.setattr(settings, "voz_tts", "Polly.Inexistente")
+    monkeypatch.setattr(telnyx_api.httpx, "AsyncClient", _cliente([200, 200], vistos))
+
+    async def _c():
+        await telnyx_api.speak("c9", "Olá. Boa tarde.")
+        assert await telnyx_api.repetir_fala_falhada("c9") is True
+        assert await telnyx_api.repetir_fala_falhada("c9") is False  # só uma vez
+
+    asyncio.run(_c())
+    assert vistos[0]["voice"] == "Polly.Inexistente" and vistos[0]["payload_type"] == "ssml"
+    assert vistos[1] == {"payload": "Olá. Boa tarde.", "voice": "Polly.Ines-Neural", "language": "pt-PT"}
+
+
+def test_sem_fala_anterior_nao_repete_e_o_recurso_nao_se_regista_para_repetir(monkeypatch):
+    vistos = []
+    monkeypatch.setattr(telnyx_api.httpx, "AsyncClient", _cliente([200], vistos))
+
+    async def _c():
+        assert await telnyx_api.repetir_fala_falhada("nada") is False
+        await telnyx_api.speak("c8", "Olá.", simples=True)
+        assert await telnyx_api.repetir_fala_falhada("c8") is False  # o recurso não entra em ciclo
+
+    asyncio.run(_c())
+    assert len(vistos) == 1
