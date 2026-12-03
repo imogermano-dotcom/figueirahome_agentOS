@@ -152,3 +152,46 @@ def test_relatorio_com_poucos_imoveis_nao_se_grava():
     with pytest.raises(RuntimeError, match="não se grava"):
         c.verificar_volume(50, bd)
 
+
+
+# ── descarga: repete uma vez se o eGO demorar (03/12: o 3.º `goto` passou os 30 s) ──────────────
+
+class TimeoutError(Exception):  # o do Playwright tem este nome
+    pass
+
+
+def _descarga_com(monkeypatch, tmp_path, falhas):
+    import types
+
+    chamadas = []
+
+    async def _baixar(**kw):
+        chamadas.append(1)
+        if len(chamadas) in falhas:
+            raise falhas[len(chamadas)]
+        return tmp_path / "x.xlsx"
+
+    fake = types.SimpleNamespace(_trigger_and_download=_baixar, _parse_rows=lambda f: (None, [{"Referência": "FH1"}]))
+    monkeypatch.setitem(sys.modules, "oportunidades_completo", fake)
+    return chamadas
+
+
+def test_descarga_repete_uma_vez_se_o_goto_der_timeout(monkeypatch, tmp_path):
+    import asyncio
+
+    chamadas = _descarga_com(monkeypatch, tmp_path, {2: TimeoutError("goto")})
+    assert len(asyncio.run(c.descarregar_linhas())) == len(c.ESTADOS)
+    assert len(chamadas) == len(c.ESTADOS) + 1
+
+
+def test_descarga_nao_repete_outros_erros_nem_duas_vezes(monkeypatch, tmp_path):
+    import asyncio
+
+    chamadas = _descarga_com(monkeypatch, tmp_path, {1: ValueError("x")})
+    with pytest.raises(ValueError):
+        asyncio.run(c.descarregar_linhas())
+    assert len(chamadas) == 1
+    chamadas = _descarga_com(monkeypatch, tmp_path, {1: TimeoutError("a"), 2: TimeoutError("b")})
+    with pytest.raises(TimeoutError):
+        asyncio.run(c.descarregar_linhas())
+    assert len(chamadas) == 2

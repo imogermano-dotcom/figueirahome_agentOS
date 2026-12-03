@@ -219,8 +219,15 @@ async def descarregar_linhas(headless: bool = True) -> list[dict]:
 
     linhas: list[dict] = []
     for estado in ESTADOS:
-        ficheiro = await _trigger_and_download(headless=headless, report_name=REPORT_NAME, page_path=PAGE_PATH,
-                                               preparar=_filtro_estado(estado))
+        for tentativa in (1, 2):
+            try:
+                ficheiro = await _trigger_and_download(headless=headless, report_name=REPORT_NAME, page_path=PAGE_PATH,
+                                                       preparar=_filtro_estado(estado))
+                break
+            except Exception as e:  # o `goto` do eGO demora ~30 s e a 3.ª descarga de 03/12 passou o limite: repete-se uma vez
+                if tentativa == 2 or "Timeout" not in type(e).__name__:
+                    raise
+                print(f"{estado}: timeout, a repetir ({e})")
         # o eGO dá o mesmo nome a todos os ficheiros: lê-se antes da descarga seguinte
         parcial = _parse_rows(ficheiro)[1]
         print(f"{estado}: {len(parcial)} linhas")
