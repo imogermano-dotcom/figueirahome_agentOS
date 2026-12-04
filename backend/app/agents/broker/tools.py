@@ -971,12 +971,20 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
     nome = inputs.get("nome")
     motivo = inputs.get("motivo") or "assunto para consultor"
 
+    # Na voz uma chamada é uma conversa só: a 2.ª escalada com outro motivo (modelo + rede em código no mesmo turno, ou o
+    # modelo outra vez no turno seguinte) é a mesma pessoa a pedir o mesmo contacto: 3 tarefas e emails a 04/12.
+    voz = contexto.get("canal") == "voz"
+    motivo_pedido = motivo
+    if voz:
+        motivo = await _run(_motivo_da_escalada_pendente, contexto.get("conversa_id")) or motivo
     if await _run(
         _tarefa_ja_registada, contexto.get("conversa_id"), "escalar", "motivo", motivo,
     ):
         # Informação nova depois de escalar (13/10: "só dá para a semana" ficou sem registo e a
         # candidata foi avisada de que o responsável "teria isso em conta"): acrescenta à tarefa e avisa.
         resumo_novo = (inputs.get("resumo") or "").strip()
+        if motivo_pedido != motivo and resumo_novo:
+            resumo_novo = f"({motivo_pedido}) {resumo_novo}"
         if await _run(_atualizar_escalada, contexto.get("conversa_id"), motivo, resumo_novo):
             ligacao = await _run(consultoras_do_telefone, telefone)
             nome = nome or ligacao.get("cliente_nome")
@@ -1100,6 +1108,15 @@ def _hora_de_lisboa() -> str:
         return datetime.now(ZoneInfo("Europe/Lisbon")).strftime("%H:%M")
     except Exception:  # imagem sem base de fusos: UTC, dito como tal
         return datetime.now(timezone.utc).strftime("%H:%M UTC")
+
+
+def _motivo_da_escalada_pendente(conversa_id: str | None) -> str | None:
+    """Motivo da tarefa de escalada pendente mais antiga da conversa, ou None."""
+    if not conversa_id:
+        return None
+    r = (get_supabase().table("agente_tarefas").select("motivo").eq("conversa_id", conversa_id).eq("tipo", "escalar")
+         .eq("estado", "pendente").order("criado_em").limit(1).execute().data)
+    return (r[0].get("motivo") or None) if r else None
 
 
 def _atualizar_escalada(conversa_id: str | None, motivo: str, resumo: str) -> bool:

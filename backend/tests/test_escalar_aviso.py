@@ -185,6 +185,27 @@ def test_atualizacao_da_escalada_nao_repete_o_bloco(escalar, monkeypatch):
     assert "Imóvel a angariar" not in registo["avisos"][0][1]
 
 
+def test_voz_segunda_escalada_com_outro_motivo_atualiza_a_tarefa_em_vez_de_criar_outra(escalar, monkeypatch):
+    """Chamada de 04/12: «contacto solicitado» (modelo) + «pedido de contacto da consultora» (rede) + «procura de moradia» = 3 tarefas."""
+    chamar, registo = escalar
+    vistos = {}
+    monkeypatch.setattr(tools, "_motivo_da_escalada_pendente", lambda conversa: "contacto solicitado")
+    monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda conversa, tipo, col, valor: vistos.update(valor=valor) or True)
+    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo: vistos.update(motivo=motivo, resumo=resumo) or True)
+    monkeypatch.setattr(tools, "consultoras_do_telefone", lambda tel: SEM)
+    inputs = {"telefone": "912345678", "motivo": "procura de moradia", "resumo": "T4 até 250 mil"}
+    asyncio.run(tools._escalar_para_humano(inputs, {**CONTEXTO, "canal": "voz"}))
+    assert vistos == {"valor": "contacto solicitado", "motivo": "contacto solicitado", "resumo": "(procura de moradia) T4 até 250 mil"}
+    assert registo["tarefas"] == [] and "Atualização da escalada" in registo["avisos"][0][0]
+
+
+def test_whatsapp_continua_a_deduplicar_so_pelo_mesmo_motivo(escalar, monkeypatch):
+    chamar, registo = escalar
+    monkeypatch.setattr(tools, "_motivo_da_escalada_pendente", lambda conversa: pytest.fail("só na voz"))
+    chamar(SEM, motivo="proposta de compra")
+    assert len(registo["tarefas"]) == 1
+
+
 def test_os_campos_do_imovel_existem_e_nao_sao_obrigatorios():
     esquema = next(t for t in tools.TOOL_DEFINITIONS if t["name"] == "escalar_para_humano")["input_schema"]
     assert {"tipo_imovel", "zona_imovel", "outra_agencia"} <= set(esquema["properties"])
