@@ -184,3 +184,12 @@ def test_voz_oferta_partida_em_duas_frases_como_na_chamada_real():
     for msg in ("Sim, pode ligar para isso.", "Sim, pode me ligar para isso."):
         assert aceitou_contacto(msg, oferta, "voz")
     assert not aceitou_contacto("Sim, pode ligar para isso.", "Ficou tudo registado.", "voz")
+
+
+def test_voz_sim_que_nao_comeca_por_sim_como_na_chamada_de_04_12():
+    from app.agents.broker.guards import aceitou_contacto
+    oferta = "Um consultor vai analisar as opções e entrará em contacto consigo. Um consultor pode ligar-lhe para este mesmo número?"
+    for msg in ("É sim, pode.", "Disse que pode ser, ok."):
+        assert aceitou_contacto(msg, oferta, "voz")
+    assert not aceitou_contacto("Não, prefiro que não.", oferta, "voz")
+    assert not aceitou_contacto("É moradia.", oferta, "voz")

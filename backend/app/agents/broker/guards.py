@@ -248,14 +248,15 @@ _OFERTA_DE_CONTACTO = re.compile(
     r"|\b(consultor\w*|respons[áa]vel|corretor\w*)\b[^.?!]{0,30}\bpode\w* (ligar|contactar|entrar em contacto)"
     # ...e a frase partida em duas, como saiu na chamada de 02/12: «...entrar em contacto consigo. Pode ligar-lhe para este mesmo número?»
     r"|\bpode\w* (ligar-lhe|contact[áa]-lo|contact[áa]-la)\b", re.I)
-_AFIRMA = re.compile(r"^\s*(sim|claro|pode( ser)?|quero|por favor|com certeza|ok|okay|sff|yes)\b", re.I)
+# Em qualquer ponto da frase curta, não só ao início: na voz 04/12 «É sim, pode.» e «Disse que pode ser, ok.» ficaram sem registo.
+_AFIRMA = re.compile(r"\b(sim|claro|pode( ser)?|quero|por favor|com certeza|ok|okay|sff|yes)\b", re.I)
 
 
 def aceitou_contacto(mensagem: str | None, ultima_resposta: str | None, canal: str = "whatsapp") -> bool:
     """A mensagem é um «sim» curto e a última frase da assistente oferecia o contacto da consultora. Na voz o «sim» vem
     com mais palavras («Sim, o corretor pode me ligar para este número»: 46 caracteres)."""
     t = (mensagem or "").strip()
-    return bool(t and len(t) <= (60 if canal == "voz" else 30) and "?" not in t and _AFIRMA.match(t) and not _NEGACAO.search(t)
+    return bool(t and len(t) <= (60 if canal == "voz" else 30) and "?" not in t and _AFIRMA.search(t) and not _NEGACAO.search(t)
                 and _OFERTA_DE_CONTACTO.search(ultima_resposta or ""))
 
 
