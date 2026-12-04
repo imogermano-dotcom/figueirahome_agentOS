@@ -210,3 +210,58 @@ def test_prompt_da_matilde_nao_promete_avisar_quando_surgir_imovel():
 
     assert "NUNCA ofereças «registar o\n   seu interesse»" in _PROMPT_A1
     assert "nada na plataforma dispara isso" in _PROMPT_A1
+
+
+# ── Angariação sem visita: avaliação à distância (pedido #61, 04/12) ──────────
+
+_AD = dict(motivo="avaliação à distância", tipo_imovel="apartamento", zona_imovel="Buarcos", detalhes_imovel="2.º andar, T3, garagem, bom estado",
+           canal_valor="email", email_valor="cliente@example.com", resumo="Não quer visita; quer só um valor indicativo.")
+
+
+def test_avaliacao_a_distancia_leva_detalhes_canal_e_marca_no_email_e_na_tarefa(escalar):
+    chamar, registo = escalar
+    chamar(SEM, **_AD)
+    (_, corpo, _, _), = registo["avisos"]
+    for texto in ("Detalhes:       2.º andar, T3, garagem, bom estado",
+                  "Avaliação à distância: sem visita — devolver valor indicativo, com intervalo largo, por email (cliente@example.com)"):
+        assert texto in corpo and texto in registo["tarefas"][0]["descricao"]
+    assert "O consultor entra em contacto" not in corpo and "só um valor indicativo" in corpo
+
+
+def test_avaliacao_a_distancia_diz_ao_modelo_para_nao_prometer_chamada_nem_valor(escalar):
+    chamar, _ = escalar
+    r = chamar(SEM, **_AD)
+    assert "valor indicativo" in r and "não digas nenhum valor" in r and "ligar" in r and "entram em contacto" not in r
+
+
+def test_whatsapp_sem_email_e_canal_em_falta_nao_inventam_nada(escalar):
+    chamar, registo = escalar
+    chamar(SEM, **{**_AD, "canal_valor": "whatsapp", "email_valor": ""})
+    assert "por whatsapp" in registo["avisos"][0][1]
+    chamar(SEM, **{**_AD, "canal_valor": None, "motivo": "Avaliação à distância "})
+    assert "por canal por confirmar" in registo["avisos"][1][1]
+
+
+def test_visita_de_avaliacao_continua_igual(escalar):
+    chamar, registo = escalar
+    r = chamar(SEM, motivo="visita de avaliação", tipo_imovel="moradia")
+    assert "Avaliação à distância" not in registo["avisos"][0][1] and "O consultor entra em contacto" in registo["avisos"][0][1]
+    assert "entram em contacto" in r
+
+
+def test_os_campos_novos_existem_e_nao_sao_obrigatorios():
+    esquema = next(t for t in tools.TOOL_DEFINITIONS if t["name"] == "escalar_para_humano")["input_schema"]
+    novos = {"detalhes_imovel", "canal_valor", "email_valor"}
+    assert novos <= set(esquema["properties"]) and not novos & set(esquema["required"])
+    assert esquema["properties"]["canal_valor"]["enum"] == ["email", "whatsapp"]
+
+
+def test_barbara_nao_encerra_por_recusar_a_visita_e_so_ela_conhece_a_avaliacao_a_distancia():
+    from app.agents.broker.assistants import _PROMPT_A1, _PROMPT_A4
+
+    assert "SÓ UMA IDEIA DO VALOR" in _PROMPT_A4 and 'motivo="avaliação à distância"' in _PROMPT_A4
+    assert "NÃO é desinteresse" in _PROMPT_A4 and "não quer vender" in _PROMPT_A4
+    assert "nem sequer um intervalo" in _PROMPT_A4 and "Não peças fotografias" in _PROMPT_A4
+    assert "avaliação à distância" not in _PROMPT_A1
+    descricao = next(t for t in tools.TOOL_DEFINITIONS if t["name"] == "encerrar_lead")["description"]
+    assert "NÃO é 'sem_interesse'" in descricao

@@ -175,6 +175,9 @@ TOOL_DEFINITIONS = [
                 "tipo_imovel": {"type": "string", "description": "Só em angariação: tipo do imóvel a vender/arrendar (ex: 'apartamento T2')"},
                 "zona_imovel": {"type": "string", "description": "Só em angariação: morada ou zona do imóvel"},
                 "outra_agencia": {"type": "string", "description": "Só em angariação: se já está com outra agência ou só particular"},
+                "detalhes_imovel": {"type": "string", "description": "Só em angariação: porta, andar e fração, tipologia e área, garagem, varandas, estado do imóvel (o que a pessoa disse)"},
+                "canal_valor": {"type": "string", "enum": ["email", "whatsapp"], "description": "Só na avaliação à distância: por onde a pessoa quer receber o valor indicativo"},
+                "email_valor": {"type": "string", "description": "Só na avaliação à distância, se o canal for email: o endereço"},
             },
             "required": ["motivo", "resumo"],
         },
@@ -187,7 +190,9 @@ TOOL_DEFINITIONS = [
             "quer) para encerrar de vez — despede-te numa frase e não voltes a insistir. Usa "
             "'pausa' quando a pessoa continua interessada mas pede para não ser contactada por "
             "agora (viagem, doença, indisponibilidade) — não a voltamos a incomodar sozinhos, "
-            "mas a conversa fica aberta e ela pode voltar a escrever quando quiser."
+            "mas a conversa fica aberta e ela pode voltar a escrever quando quiser. Recusar uma "
+            "visita ou o contacto por telefone NÃO é 'sem_interesse': quem só quer uma ideia do "
+            "valor continua a ser uma lead (angariação: avaliação à distância)."
         ),
         "input_schema": {
             "type": "object",
@@ -926,15 +931,34 @@ async def _encerrar_lead(inputs: dict, contexto: dict) -> str:
 # interno (`a1_vendedor`), ilegível para quem recebe o aviso.
 _NOME_AGENTE = {A1: NOME_A1, A2: "Maria", A3: NOME_A3, A4: NOME_A4, BROKER: "Broker"}
 
+# Angariação sem visita (pedido #61, 04/12): o motivo fixo que a Bárbara regista quando o proprietário só quer uma ideia do valor.
+_MOTIVO_AVALIACAO_DISTANCIA = "avaliação à distância"
+
+
+def _avaliacao_a_distancia(inputs: dict) -> bool:
+    return (inputs.get("motivo") or "").strip().lower() == _MOTIVO_AVALIACAO_DISTANCIA
+
+
+def _canal_do_valor(inputs: dict) -> str:
+    canal = str(inputs.get("canal_valor") or "").strip()
+    email = str(inputs.get("email_valor") or "").strip()
+    return f"{canal} ({email})" if canal == "email" and email else canal or "canal por confirmar"
+
+
 def _bloco_imovel_a_angariar(inputs: dict) -> str | None:
-    """Dados do imóvel que a Bárbara recolheu (pedido #20): só as linhas com valor; sem nenhuma, sem bloco."""
+    """Dados do imóvel que a Bárbara recolheu (pedidos #20 e #61): só as linhas com valor; sem nenhuma, sem bloco."""
     linhas = [
         f"  {rotulo} {valor}"
         for rotulo, campo in (
             ("Tipo:          ", "tipo_imovel"), ("Zona/morada:   ", "zona_imovel"), ("Outra agência: ", "outra_agencia"),
+            ("Detalhes:      ", "detalhes_imovel"),
         )
         if (valor := str(inputs.get(campo) or "").strip())
     ]
+    if _avaliacao_a_distancia(inputs):
+        linhas.append(
+            f"  Avaliação à distância: sem visita — devolver valor indicativo, com intervalo largo, por {_canal_do_valor(inputs)}"
+        )
     return "Imóvel a angariar:\n" + "\n".join(linhas) if linhas else None
 
 
@@ -1046,12 +1070,20 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
             _bloco_imovel_a_angariar(inputs),
             inputs.get("resumo"),
             "",
-            "O consultor entra em contacto directamente (próximo dia útil se for fora de horas).",
+            "Sem visita: a pessoa quer só um valor indicativo, a devolver pelo canal acima."
+            if _avaliacao_a_distancia(inputs)
+            else "O consultor entra em contacto directamente (próximo dia útil se for fora de horas).",
         ) if p is not None),
         inputs.get("imovel_ref"),
         ligacao["emails"],  # `para_extra`: as consultoras das oportunidades ativas deste telefone
     )
 
+    if _avaliacao_a_distancia(inputs):
+        return (
+            "Registado para a equipa. Confirma à pessoa que o valor indicativo, com um intervalo largo porque não "
+            "houve visita, chega pelo canal que escolheu. Não prometas prazo, não digas nenhum valor e não digas "
+            "que o consultor lhe vai ligar."
+        )
     return (
         "Registado para o consultor. Confirma ao cliente que entram em contacto, "
         "e no próximo dia útil se for fora de horas."
