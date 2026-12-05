@@ -34,7 +34,7 @@ Todos os comandos Python correm de `backend/` com o Python do projeto (`C:\Users
 
 **n8n.** O Traefik à frente do n8n pede Basic auth e o MCP não a faz sozinho, por isso o acesso é por um proxy local:
 - O utilizador arranca, numa janela PowerShell própria e deixada aberta: `node backend/scripts/n8n_proxy.mjs` (pede a palavra-passe escondida; utilizador `miguelgermano`). Nunca pedir nem receber a palavra-passe no chat.
-- O `~/.claude.json` do `n8n-mcp` tem `N8N_API_URL=http://127.0.0.1:5679` e `WEBHOOK_SECURITY_MODE=moderate`. Teste: `n8n_health_check`. Se der 401/502, o proxy não está a correr ou a palavra-passe está errada.
+- O `~/.claude.json` do `n8n-mcp` tem `N8N_API_URL=http://127.0.0.1:5679` e `WEBHOOK_SECURITY_MODE=moderate`. **As ferramentas do n8n são *deferred*: não aparecem até serem carregadas, e isso não quer dizer que estejam indisponíveis.** Primeiro passo do n8n, sempre: um só `ToolSearch select:mcp__n8n-mcp__n8n_health_check,mcp__n8n-mcp__n8n_executions` e depois `n8n_health_check`. Se der 401/502, o proxy não está a correr ou a palavra-passe está errada. Nunca dar "n8n por ver" nem o proxy como parado sem ter chamado o health check nesta sessão (05/12: assumi-o sem testar e o proxy estava a correr).
 - Se o n8n continuar inacessível: **dizer "n8n por ver"** no relatório, fazer só o lado Supabase e não inventar.
 - Sem proxy: `python scripts/n8n_execucoes.py 24` faz o mesmo por API REST com `N8N_API_KEY`, `N8N_BASIC_USER` e `N8N_BASIC_PASS` no `backend/.env`.
 
