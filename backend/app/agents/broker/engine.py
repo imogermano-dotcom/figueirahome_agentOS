@@ -696,7 +696,7 @@ async def _responder_sem_lock(
     # Pedido explícito de não ser contactada («não me contactem», «stop»): fica gravado já, em código, sem esperar que o
     # modelo chame `encerrar_lead` (pedido #49). Bloqueia só os envios proativos; a resposta a esta mensagem segue normal.
     if canal == "whatsapp" and e_optout_explicito(mensagem):
-        await asyncio.get_event_loop().run_in_executor(None, marcar_nao_contactar, participante)
+        await asyncio.get_event_loop().run_in_executor(None, marcar_nao_contactar, telefone_voz or participante)
 
     agente = agente or route(mensagem, agente_atual)
     if agente not in ASSISTENTES:
@@ -706,7 +706,7 @@ async def _responder_sem_lock(
     # Comprador Meta que pede preço, localização, fotos, visita, informação… é interesse real (pedido #17, 01/11): marca-se
     # em código, a lead sai na volta seguinte do cron. Só marca contactos Meta de comprador; nunca levanta nem atrasa a resposta.
     if canal == "whatsapp" and agente == A1 and e_pedido_de_informacao(mensagem):
-        await asyncio.get_event_loop().run_in_executor(None, marcar_interesse_real, participante, "pedido de informação do imóvel", mensagem[:300])
+        await asyncio.get_event_loop().run_in_executor(None, marcar_interesse_real, telefone_voz or participante, "pedido de informação do imóvel", mensagem[:300])
     spec = ASSISTENTES[agente]
 
     if canal == "voz":
@@ -720,7 +720,8 @@ async def _responder_sem_lock(
         logger.info("Assistente %s inactivo — sem chamada à API.", agente)
         return MENSAGEM_INATIVO
 
-    telefone = normalizar_telefone(telefone_voz if canal == "voz" else participante) if canal in ("whatsapp", "voz") else None
+    # WhatsApp: `telefone` só vem de fora quando a lead escreveu de outro número (achada pelo formulário); senão é o remetente
+    telefone = normalizar_telefone(telefone_voz if canal == "voz" else (telefone_voz or participante)) if canal in ("whatsapp", "voz") else None
     perfil = ""
     lead = None
     thread_nova = not mensagens

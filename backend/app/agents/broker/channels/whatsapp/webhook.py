@@ -10,7 +10,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, R
 from app.agents.broker.channels.whatsapp import recibos
 from app.agents.broker.channels.whatsapp.meta_api import mark_as_read, send_text_message
 from app.agents.broker.engine import responder
-from app.agents.broker.guards import agente_de_lead
+from app.agents.broker.conversation import load_conversation
+from app.agents.broker.guards import agente_de_lead, telefone_da_lead_pelo_formulario
 from app.config import settings
 from app.db.supabase_client import get_supabase
 
@@ -164,6 +165,16 @@ def _registar_nao_texto(participante: str, tipo: str) -> None:
         logger.exception("Falha a registar a mensagem que não é texto")
 
 
+def _registar_outro_numero(participante: str, agente: str | None) -> None:
+    """Lead achada pelo formulário em vez do número (`lead-outro-numero-plano.md`): para medir. Só os 3 últimos dígitos."""
+    try:
+        get_supabase().table("agente_sync_log").insert({
+            "tipo": "lead_outro_numero", "origem": "whatsapp", "resumo": {"participante": f"…{participante[-3:]}", "agente": agente},
+        }).execute()
+    except Exception:
+        logger.exception("Falha a registar a lead de outro número")
+
+
 def _ja_processada(message_id: str) -> bool:
     """`INSERT ... ON CONFLICT DO NOTHING`, não "ler depois escrever": entre as
     duas há uma janela onde duas reentregas quase simultâneas passam ambas. A
@@ -216,8 +227,18 @@ async def _handle_message(
         # "Sim" ou "Olá", que `router._A1_RE` não reconhece, e a thread semeada
         # já pode ter expirado (48h). Aí força-se o A1, que é quem as segue.
         agente = await agente_de_lead(from_number)
+        telefone_lead = None
+        if not agente:
+            # Escreveu de um número que não é o do formulário: a lead acha-se pelo email da mensagem pré-preenchida
+            # (a atual ou, nos turnos seguintes, a 1.ª da conversa) e o motor passa a ver o telefone da lead.
+            _, historico, _ = await load_conversation("whatsapp", from_number)
+            primeira = next((m.get("content") for m in historico if m.get("role") == "user"), None)
+            telefone_lead = await telefone_da_lead_pelo_formulario(text, primeira if isinstance(primeira, str) else None)
+            if telefone_lead:
+                agente = await agente_de_lead(telefone_lead)
+                await asyncio.get_event_loop().run_in_executor(None, _registar_outro_numero, from_number, agente)
         response = await responder(
-            canal="whatsapp", participante=from_number, mensagem=text, agente=agente
+            canal="whatsapp", participante=from_number, mensagem=text, agente=agente, telefone=telefone_lead
         )
         # Responder sempre pelo número que recebeu a mensagem (`phone_number_id`
         # do webhook), não por um número fixo — necessário para ter 2+ números

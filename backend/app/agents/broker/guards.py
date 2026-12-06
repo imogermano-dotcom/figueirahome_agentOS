@@ -770,6 +770,70 @@ async def agente_de_lead(telefone: str | None) -> str | None:
     return None
 
 
+# ── Lead que escreve de OUTRO número (docs/fases/lead-outro-numero-plano.md) ─────────────────────────────────────────────────
+# A mensagem pré-preenchida da Meta traz o email e o nome do formulário; é com eles que se acha a lead quando o número que
+# escreve não é o do formulário (C4/C5 de 06/12: 12 de 36 conversas em 21 dias, 8 abriram na Maria sem contexto).
+
+_FORMULARIO_RE = re.compile(r"^\s*Ol[áa]!\s*Preenchi\b", re.IGNORECASE)
+_CAMPO_FORMULARIO_RE = re.compile(r"^\s*(Email|Full name|Phone number)\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def dados_do_formulario(texto: str | None) -> dict | None:
+    """`{"email", "nome", "telefone"}` (o que vier) da mensagem pré-preenchida da Meta; `None` para qualquer outro texto."""
+    if not texto or not _FORMULARIO_RE.match(texto):
+        return None
+    campos = {c.lower(): v for c, v in _CAMPO_FORMULARIO_RE.findall(texto)}
+    dados = {
+        "email": normalizar_email(campos.get("email")),
+        "nome": " ".join(campos.get("full name", "").split()).casefold() or None,
+        "telefone": normalizar_telefone(campos.get("phone number")),
+    }
+    return dados if dados["email"] else None  # sem email não há como achar a lead (o nome sozinho nunca identifica)
+
+
+def _nome_compativel(candidato: dict, nome: str | None) -> bool:
+    nome_c = " ".join(str(candidato.get("nome") or "").split()).casefold()
+    return not (nome and nome_c and nome != nome_c)
+
+
+async def telefone_da_lead_pelo_formulario(texto: str | None, primeira_mensagem: str | None = None) -> str | None:
+    """Telefone (9 dígitos) da lead da Meta que escreveu de um número diferente do formulário, ou `None`.
+
+    O chamador só a usa quando o número que escreve não tem lead (`agente_de_lead` vazio). Os dados vêm da mensagem atual ou, nos turnos
+    seguintes, da 1.ª mensagem da conversa (`primeira_mensagem`). Acha a lead aberta por email exato, confirmado pelo nome
+    (um contradizer rejeita); mais de um telefone possível = ambíguo = `None`. Nunca levanta: falhar é o comportamento de antes."""
+    try:
+        dados = dados_do_formulario(texto) or dados_do_formulario(primeira_mensagem)
+        if not dados:
+            return None
+        limite = (datetime.now(timezone.utc) - timedelta(days=_JANELA_LEAD_DIAS)).isoformat()
+        email = dados["email"].replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")  # ilike: sem curingas
+
+        def _fetch():
+            sb = get_supabase()
+            leads = (
+                sb.table("leads").select("telefone,nome").ilike("email", email)
+                .in_("estado", list(_ESTADOS_LEAD_ABERTA)).gte("criado_em", limite).limit(5).execute().data
+            )
+            if leads:
+                return leads
+            return (  # recrutamento e angariação só vivem em `contactos`
+                sb.table("contactos").select("telefone,telemovel,nome").ilike("email", email)
+                .overlaps("tipo_contacto", ["recrutamento", "vendedor"])
+                .not_.is_("template_enviado_em", "null").gte("template_enviado_em", limite).limit(5).execute().data
+            )
+
+        linhas = await asyncio.get_event_loop().run_in_executor(None, _fetch)
+        numeros = {
+            normalizar_telefone(l.get("telefone") or l.get("telemovel"))
+            for l in linhas if _nome_compativel(l, dados["nome"])
+        } - {None}
+        return numeros.pop() if len(numeros) == 1 else None
+    except Exception:
+        logger.exception("Falha a achar a lead pelo formulário")
+        return None
+
+
 async def marcar_contacto_respondeu(contacto_id: str) -> None:
     """Regista a primeira resposta de um candidato de recrutamento.
 
