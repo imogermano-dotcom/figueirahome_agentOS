@@ -1094,7 +1094,7 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
         )
     return (
         "Registado para o consultor. Confirma ao cliente que entram em contacto, "
-        "e no próximo dia útil se for fora de horas."
+        "sem dizer quando: nada de «próximo dia útil», «amanhã» nem outro prazo."
     )
 
 
