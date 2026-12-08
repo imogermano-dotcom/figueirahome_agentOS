@@ -43,7 +43,7 @@ _MARCAS_FECHO = (
 # Cortesias que só fecham a conversa se estiverem NO FIM da mensagem e sem pergunta («Boa noite, Ana! Aqui está a ficha…»
 # abre, não fecha). 05/11: «…e boa noite! 😊», «…estou por aqui. 😊» e «Igualmente! 🌙» não contavam e a pessoa ainda recebeu 3 respostas.
 _MARCAS_FECHO_NO_FIM = ("boa noite", "estou por aqui", "abraço", "igualmente", "de nada", "boas melhoras",
-                        "à disposição", "quando precisar", "bom dia", "boa tarde", "boa semana")  # 05/11: «Fico à disposição quando precisar. Bom dia!» não fechava e o nudge ainda perguntou «Ainda está interessado?»
+                        "à disposição", "quando precisar", "se precisar de mais alguma coisa", "bom dia", "boa tarde", "boa semana")  # 05/11: «Fico à disposição quando precisar. Bom dia!» não fechava e o nudge ainda perguntou «Ainda está interessado?»
 _FIM = 45  # caracteres finais onde se procuram
 _SO_SIMBOLOS = re.compile(r"^[\W_]*$")  # sem uma única letra ou dígito: emojis, pontuação, espaços
 
@@ -60,7 +60,7 @@ def e_despedida(texto: str | None) -> bool:
 
 # A pessoa fecha a conversa ela própria: «Obrigado.», «Ok, obrigada!», «Muito grato». Mensagem curta que é só
 # agradecimento. Curta de propósito: «Obrigado, mas e o preço?» não fecha nada.
-_AGRADECIMENTO = re.compile(r"^((ok|certo)[,.! ]*)?(muito |muit[ií]ssim[oa] )?(obrigad[oa]s?|grat[oa]s?|agradeço)\b[^?]{0,25}$", re.I)
+_AGRADECIMENTO = re.compile(r"^((ok|certo)[,.! ]*)?((para já )?(é|está) tudo[,.! ]*)?(muito |muit[ií]ssim[oa] )?(obrigad[oa]s?|grat[oa]s?|agradeço)\b[^?]{0,25}$", re.I)
 _SAUDACAO_FINAL = re.compile(
     r"^(ok|certo|combinado|está bem|tá bem|até (logo|breve|já|muito breve)|adeus|tchau|chau|chao|igualmente|(um )?abraço|"
     r"boa (noite|tarde|semana)|bom (dia|fim de semana|descanso)|feliz (noite|dia|tarde|semana|fim de semana)|cuide-se)[\s\W]*$", re.I)

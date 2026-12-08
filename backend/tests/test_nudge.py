@@ -315,6 +315,14 @@ def test_e_agradecimento_so_mensagens_curtas_de_fecho():
         assert not nudge._e_agradecimento(nao), nao
 
 
+def test_para_ja_e_tudo_fecha_a_conversa():
+    # 07/12 (C1): «Para já é tudo, grata…» + «…se precisar de mais alguma coisa. 😊» e o nudge ainda perguntou «Ainda está interessado?»
+    assert nudge._e_agradecimento("Para já é tudo, grata pelas informações")
+    assert nudge._e_agradecimento("É tudo, obrigado.")
+    assert not nudge._e_agradecimento("É tudo, mas e o preço?")
+    assert nudge._e_despedida("De nada, Ana! Fico à disposição se precisar de mais alguma coisa. 😊")
+
+
 def test_agradecimento_da_pessoa_nao_recebe_nudge(monkeypatch):
     conversa = _conversa("c1", "351900000001", ultimo_texto="De nada! Se precisar, estarei por aqui.")
     conversa["mensagens"].insert(1, {"role": "assistant", "timestamp": "t", "content": "Posso ajudar?"})
