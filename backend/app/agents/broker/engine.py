@@ -168,8 +168,9 @@ _INSTRUCAO_TELEFONE_WHATSAPP = (
     "\n\nEste contacto vem do WhatsApp: o número de telefone de quem te escreve já "
     "é conhecido (é o do próprio WhatsApp) e é usado sozinho quando registas dados. "
     "Nunca o peças nem lhe peças para o confirmar; quando precisares de dados de "
-    "contacto, pede só o nome."
-)
+    "contacto, pede só o nome. Também não peças o número de outra pessoa (marido, "
+    "familiar): a consultora liga para quem te escreve, que passa o telefone se for preciso."
+)  # 10/12 (C16): pediu o número do marido; as tools só guardam o do WhatsApp, a promessa falhava
 
 
 # Canal `voz` (`voz-como-canal-plano.md`): a instrução vive aqui, no motor, e não no prompt de cada assistente.
