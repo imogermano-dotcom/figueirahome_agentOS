@@ -32,6 +32,11 @@ TEXTO_NUDGE = (
     "não para eu não voltar a incomodar."
 )
 
+TEXTO_NUDGE_EN = (  # só a Matilde: a quem escreve em inglês (guards.escreve_em_ingles)
+    "Are you still interested? I'm here to continue, or just tell me no and "
+    "I won't bother you again."
+)
+
 TEXTO_NUDGE_A3 = (
     "Ainda tem interesse em avançar com a candidatura? Fico a postos para "
     "continuar, ou diga-me só que não para eu não voltar a incomodar."
@@ -203,7 +208,7 @@ async def _candidatos(agente: str, guarda) -> list[dict]:
 
 async def enviar_nudges(agente: str) -> dict:
     config = _AGENTES[agente]
-    texto, log_tipo, guarda = config["texto"], config["log_tipo"], config["guarda"]
+    log_tipo, guarda = config["log_tipo"], config["guarda"]
 
     candidatos = await _candidatos(agente, guarda)
     enviados = 0
@@ -212,6 +217,8 @@ async def enviar_nudges(agente: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
 
     for row in candidatos:
+        da_pessoa = [m.get("content") for m in row["mensagens"] if m.get("role") == "user"]
+        texto = TEXTO_NUDGE_EN if agente == A1 and guards.escreve_em_ingles(da_pessoa) else config["texto"]
         try:
             await meta_api.send_text_message(row["participante"], texto)
             mensagens = [*row["mensagens"], {"role": "assistant", "timestamp": now, "content": texto}]

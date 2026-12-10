@@ -206,11 +206,30 @@ _NEGACAO = re.compile(r"\b(n[ãa]o|nunca|sem|deixei)\b", re.I)
 
 # Texto que o botão do formulário da Meta pré-preenche no WhatsApp («Olá! Preenchi o teu formulário e gostaria de saber mais
 # sobre o teu negócio…»): a pessoa só o envia, não diz nada sobre o imóvel (23/11: marcava interesse real e ia para o OBS do eGO).
-_PRE_PREENCHIDA = re.compile(r"^\s*ol[áa]!?\s*preenchi\s+(?:o\s+|a\s+)?(?:teu\s+|seu\s+|vosso\s+)?formul[áa]rio", re.I)  # 28/11: «Preenchi seu formulário» (PT-BR) escapava
+# 28/11: «Preenchi seu formulário» (PT-BR) escapava. 10/12: o telemóvel em inglês manda «Hello! I filled in/out your form» (3 de 7 nudges a quem escreve em inglês).
+_PRE_PREENCHIDA = re.compile(
+    r"^\s*(?:ol[áa]!?\s*preenchi\s+(?:o\s+|a\s+)?(?:teu\s+|seu\s+|vosso\s+)?formul[áa]rio|hello!?\s*i\s+filled\s+(?:in|out)\s+your\s+form)", re.I)
 
 
 def e_mensagem_pre_preenchida(texto: str | None) -> bool:
     return bool(_PRE_PREENCHIDA.search(texto or ""))
+
+
+# Nudge em inglês (10/12): 7 de 159 lembretes foram em português a quem escreve em inglês. Conta palavras comuns de cada língua só no que a
+# pessoa escreveu (a pré-preenchida da Meta vem na língua do telemóvel, não da pessoa); na dúvida, português.
+_PALAVRAS_EN = re.compile(
+    r"\b(the|i|i'm|you|your|is|are|am|want|would|like|have|thanks|thank|hello|hi|please|yes|my|can|what|how|when|where|will|it|this|"
+    r"interested|house|apartment|price|send|me|know|about|office|ok)\b", re.I)
+_PALAVRAS_PT = re.compile(
+    r"\b(n[ãa]o|sim|ol[áa]|oi|obrigad\w*|bom|boa|quero|tenho|est[áa]|para|com|[ée]|eu|de|que|um|uma|casa|pre[çc]o|gostaria|queria|"
+    r"pode|im[óo]vel|visita|sou|meu|minha)\b", re.I)
+
+
+def escreve_em_ingles(textos: list[str]) -> bool:
+    """A pessoa escreve claramente em inglês: ≥2 palavras inglesas e mais do que portuguesas, sem a mensagem pré-preenchida."""
+    t = " ".join(x for x in textos if isinstance(x, str) and not e_mensagem_pre_preenchida(x))
+    en, pt = len(_PALAVRAS_EN.findall(t)), len(_PALAVRAS_PT.findall(t))
+    return en >= 2 and en > pt
 
 # Pedido #20 (21/11): mensagens que precisam de uma pessoa. Ensaio com o modelo real (23/11): o prompt sozinho escalava 100% das
 # visitas e só 0–3 em 3 dos pedidos para falar com alguém e das reclamações (temperatura 0,4: varia de corrida para corrida).
@@ -774,13 +793,12 @@ async def agente_de_lead(telefone: str | None) -> str | None:
 # A mensagem pré-preenchida da Meta traz o email e o nome do formulário; é com eles que se acha a lead quando o número que
 # escreve não é o do formulário (C4/C5 de 06/12: 12 de 36 conversas em 21 dias, 8 abriram na Maria sem contexto).
 
-_FORMULARIO_RE = re.compile(r"^\s*Ol[áa]!\s*Preenchi\b", re.IGNORECASE)
 _CAMPO_FORMULARIO_RE = re.compile(r"^\s*(Email|Full name|Phone number)\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
 
 
 def dados_do_formulario(texto: str | None) -> dict | None:
     """`{"email", "nome", "telefone"}` (o que vier) da mensagem pré-preenchida da Meta; `None` para qualquer outro texto."""
-    if not texto or not _FORMULARIO_RE.match(texto):
+    if not e_mensagem_pre_preenchida(texto):
         return None
     campos = {c.lower(): v for c, v in _CAMPO_FORMULARIO_RE.findall(texto)}
     dados = {

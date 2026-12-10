@@ -363,3 +363,32 @@ def test_telemovel_tambem_conta_para_a_recusa(monkeypatch):
 def test_falha_a_consultar_a_recusa_nao_envia_nada(monkeypatch):
     estado = _montar(monkeypatch, [_conversa("c1", "351900000001")], {}, contactos_erro=True)
     assert asyncio.run(nudge.enviar_nudges(nudge.A3))["enviados"] == 0 and "enviados" not in estado
+
+
+# ── Nudge em inglês (10/12): casos reais, anonimizados ─────────────────────────────────────────
+
+PRE_EN = "Hello! I filled in your form and would like to know more about your business.\n\nFull name: Ana Exemplo\nEmail: ana@exemplo.test"
+
+
+def test_escreve_em_ingles_casos_reais():
+    assert nudge.guards.escreve_em_ingles(["Can you send me a link of a proprty?"])
+    assert nudge.guards.escreve_em_ingles(["Ok I will come your office maybe 2/3 pm ok", "Hello hi send me location"])
+    # só a pré-preenchida em inglês (língua do telemóvel) ou um «Hi» solto: na dúvida, português
+    assert not nudge.guards.escreve_em_ingles([PRE_EN])
+    assert not nudge.guards.escreve_em_ingles([PRE_EN, "Hi"])
+    assert not nudge.guards.escreve_em_ingles(["Estou interessado no imóvel do Porto aceita 330?"])
+    assert not nudge.guards.escreve_em_ingles(["Olá, quero saber o preço", "ok"])
+    assert nudge.guards.e_mensagem_pre_preenchida(PRE_EN)
+    assert nudge.guards.e_mensagem_pre_preenchida("Hello! I filled out your form")
+
+
+def test_nudge_em_ingles_so_na_matilde(monkeypatch):
+    conversa = _conversa("c1", "351900000001")
+    conversa["mensagens"][0]["content"] = "Can you send me a link of the house please?"
+    estado = _montar(monkeypatch, [conversa], {})
+    asyncio.run(nudge.enviar_nudges(nudge.A1))
+    assert estado["enviados"] == [("351900000001", nudge.TEXTO_NUDGE_EN)]
+
+    estado = _montar(monkeypatch, [conversa], {})
+    asyncio.run(nudge.enviar_nudges(nudge.A3))
+    assert estado["enviados"] == [("351900000001", nudge.TEXTO_NUDGE_A3)]

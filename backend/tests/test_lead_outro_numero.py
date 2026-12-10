@@ -79,3 +79,8 @@ def test_falha_da_bd_nao_levanta(monkeypatch):
 
     monkeypatch.setattr(guards, "get_supabase", _rebenta)
     assert asyncio.run(guards.telefone_da_lead_pelo_formulario(TEU)) is None
+
+
+def test_dados_do_formulario_em_ingles():
+    texto = "Hello! I filled out your form and would like to know more.\n\nFull name: Ana Exemplo\nEmail: ana@exemplo.test"
+    assert dados_do_formulario(texto)["email"] == "ana@exemplo.test"
