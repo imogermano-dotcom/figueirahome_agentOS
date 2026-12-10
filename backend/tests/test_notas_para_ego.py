@@ -329,5 +329,70 @@ def test_processar_leva_a_contagem_das_notas(monkeypatch):
     assert "notas" not in lpe.processar(AGORA)
 
 
+# ── conversa assente e notas de atualização (10/12, C16) ─────────────────────────────────────────────────────────────────────
+
+
+def M(papel, texto, horas):
+    return {"role": papel, "content": texto, "timestamp": H(horas)}
+
+
+_C16 = [M("assistant", "Olá! É este o imóvel que procura?", 4.0), M("user", "Onde fica esta casa?", 3.9),
+        M("assistant", "Fica em Quiaios. Qual o orçamento?", 3.8), M("user", "Tenho de falar com o meu marido", 3.7)]
+_DEPOIS = [M("assistant", "Quer que a consultora a contacte?", 2.0), M("user", "A nossa casa está à venda noutra imobiliária", 1.9),
+           M("assistant", "E tem tido movimento?", 1.8), M("user", "Não tem tido movimento", 1.7)]
+
+
+def test_resposta_so_se_escreve_com_a_conversa_assente():
+    l = _linha(respondeu_em=H(4))
+    assert "respondeu" not in np_.eventos_da_linha(l, AGORA - timedelta(minutes=10), AGORA), "ainda a conversar"
+    assert "respondeu" in np_.eventos_da_linha(l, AGORA - timedelta(minutes=31), AGORA)
+
+
+def test_resposta_regista_ate_onde_escreveu(monkeypatch):
+    bd = _BD([_linha(respondeu_em=H(4))])
+    escritas = _preparar(monkeypatch, bd, conversa=(AGORA - timedelta(hours=3.7), _C16))
+    np_.notas_para_ego(AGORA)
+    assert len(escritas) == 1 and bd.logs[0]["resumo"]["ate"] == H(3.7)
+
+
+def test_o_que_disse_depois_vai_numa_atualizacao(monkeypatch):
+    log = {"tipo": "ego_nota", "resumo": {"meta_lead_id": "m1", "evento": "respondeu", "ate": H(3.7)}}
+    bd = _BD([_linha(respondeu_em=H(4))], logs=[log])
+    escritas = _preparar(monkeypatch, bd, conversa=(AGORA - timedelta(hours=1.7), _C16 + _DEPOIS))
+    r = np_.notas_para_ego(AGORA)
+    assert (r["escritas"], r["erros"]) == (1, 0)
+    (lead, texto), = escritas
+    assert lead == 555 and texto.startswith("[Matilde 28/11 13:06] Atualização: a pessoa voltou a escrever.")
+    assert "Pediu" not in texto and "Onde fica" not in texto, "o que já foi escrito não se repete"
+    assert "Quer que a consultora a contacte? → A nossa casa está à venda" in texto and "Não tem tido movimento" in texto
+    assert bd.logs[-1]["resumo"]["evento"] == "atualizacao" and bd.logs[-1]["resumo"]["ate"] == H(1.7)
+    # a volta seguinte já não repete
+    escritas.clear()
+    np_.notas_para_ego(AGORA)
+    assert escritas == []
+
+
+def test_atualizacao_espera_que_a_conversa_assente(monkeypatch):
+    log = {"tipo": "ego_nota", "resumo": {"meta_lead_id": "m1", "evento": "respondeu", "ate": H(3.7)}}
+    bd = _BD([_linha(respondeu_em=H(4))], logs=[log])
+    escritas = _preparar(monkeypatch, bd, conversa=(AGORA - timedelta(minutes=5), _C16 + _DEPOIS))
+    np_.notas_para_ego(AGORA)
+    assert escritas == []
+
+
+def test_registo_antigo_sem_ate_nao_leva_atualizacoes(monkeypatch):
+    """Conversas de antes de 10/12 já trabalhadas pelas consultoras: não se reescrevem."""
+    bd = _BD([_linha(respondeu_em=H(4))], logs=[{"tipo": "ego_nota", "resumo": {"meta_lead_id": "m1", "evento": "respondeu"}}])
+    escritas = _preparar(monkeypatch, bd, conversa=(AGORA - timedelta(hours=1.7), _C16 + _DEPOIS))
+    np_.notas_para_ego(AGORA)
+    assert escritas == []
+
+
+def test_so_cortesias_depois_nao_geram_atualizacao():
+    msgs = _C16 + [M("assistant", "Mais alguma coisa?", 2.0), M("user", "Obrigada", 1.9)]
+    assert np_.texto_da_atualizacao(msgs, AGORA - timedelta(hours=3.7)) is None
+    assert np_.texto_da_atualizacao(_C16, AGORA - timedelta(hours=3.7)) is None, "nada depois"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

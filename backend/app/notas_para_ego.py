@@ -4,7 +4,9 @@ A lead Meta já nasce no eGO à entrada. O que a pessoa faz depois (responde, mo
 acrescenta-se às **observações** da mesma lead (`ego_api.escrever_na_lead`; as notas de uma lead por promover não se veem no ecrã do eGO,
 28/11) ou, se já foi promovida, como nota na oportunidade. Nunca como 2.ª lead.
 Corre no cron `leads-compra-para-ego` (10 em 10 min), sem tocar no motor da conversa. Uma nota por evento e por entrada; o que já
-foi escrito fica em `agente_sync_log` (`tipo='ego_nota'`), sem coluna nova. `LEAD_NOTAS_EGO` é uma **data ISO**: só as entradas Meta desde essa data levam notas (a 28/11 havia 36 eventos de leads com até 8 dias, já
+foi escrito fica em `agente_sync_log` (`tipo='ego_nota'`), sem coluna nova. A resposta só se escreve com a conversa assente
+(`JANELA_ASSENTE`) e o que a pessoa disser depois vai em notas «Atualização» (10/12, C16: a nota saía 3 min depois da 1.ª resposta e a
+casa que ela queria vender, dita a seguir, nunca chegou ao eGO); `ate` no registo = hora da última mensagem já escrita. `LEAD_NOTAS_EGO` é uma **data ISO**: só as entradas Meta desde essa data levam notas (a 28/11 havia 36 eventos de leads com até 8 dias, já
 trabalhadas pelas consultoras). Vazio ou inválido = só conta, não escreve nem regista.
 """
 
@@ -25,6 +27,7 @@ JANELA_LEMBRETE_HORAS = 2  # lembrete sem resposta há este tempo: a pessoa já 
 MARGEM_LEMBRETE = timedelta(minutes=10)  # o próprio lembrete atualiza a conversa: só conta atividade depois dele
 LIMITE_POR_VOLTA = 20
 _MAX_NOTA = 900
+JANELA_ASSENTE = timedelta(minutes=30)  # conversa sem mensagens há este tempo: escreve-se o que a pessoa disse (se voltar, sai uma atualização)
 _COLUNAS = ("id,nome,telefone,telemovel,email,meta_lead_id,imovel_ref,meta_created_at,respondeu_em,interesse_real_em,interesse_real_motivo,"
             "interesse_real_resumo,nao_contactar_em,follow_up_em,ego_lead_em,ego_lead_id")
 
@@ -33,7 +36,7 @@ def eventos_da_linha(linha: dict, atividade: datetime | None, agora: datetime) -
     """Eventos desta entrada que merecem nota, por ordem. `atividade` = última atividade da conversa (só interessa com lembrete).
     Quem recusou não leva a nota do lembrete: a de recusa já diz tudo."""
     eventos = []
-    if vale_para_a_entrada(linha, "respondeu_em"):
+    if vale_para_a_entrada(linha, "respondeu_em") and (atividade is None or atividade <= agora - JANELA_ASSENTE):
         eventos.append("respondeu")
     if vale_para_a_entrada(linha, "interesse_real_em"):
         eventos.append("interesse_real")
@@ -75,6 +78,25 @@ def texto_da_nota(evento: str, linha: dict, mensagens: list[dict], agora: dateti
     else:
         corpo = "A pessoa não respondeu ao lembrete da Matilde («Ainda está interessado?»). Contactar por telefone."
     return f"[Matilde {quando_do_evento(evento, linha, agora).astimezone(ZoneInfo('Europe/Lisbon')).strftime('%d/%m %H:%M')}] {corpo[:_MAX_NOTA]}"
+
+
+def _ultima_hora(mensagens: list[dict]) -> datetime | None:
+    return max((d for m in mensagens if isinstance(m.get("timestamp"), str) and (d := lpe._dt(m["timestamp"]))), default=None)
+
+
+def texto_da_atualizacao(mensagens: list[dict], ate: datetime) -> str | None:
+    """O que a pessoa escreveu depois de `ate` (a última mensagem já escrita no eGO), com a pergunta da Matilde que estava antes
+    para dar contexto. `None` se não há nada novo além de cortesias."""
+    i = next((k for k, m in enumerate(mensagens) if isinstance(m.get("timestamp"), str) and (d := lpe._dt(m["timestamp"])) and d > ate), None)
+    if i is None or not any(m.get("role") == "user" for m in mensagens[i:]):
+        return None
+    trecho = mensagens[i - 1:] if i and mensagens[i - 1].get("role") == "assistant" else mensagens[i:]
+    resposta = lpe.respostas_da_pessoa(trecho, continuacao=True)
+    if not resposta:
+        return None
+    primeira = next(lpe._dt(m["timestamp"]) for m in mensagens[i:] if m.get("role") == "user")
+    hora = primeira.astimezone(ZoneInfo("Europe/Lisbon")).strftime("%d/%m %H:%M")
+    return f"[Matilde {hora}] Atualização: a pessoa voltou a escrever. {resposta}"[:_MAX_NOTA + 60]
 
 
 def _desde() -> datetime | None:
@@ -133,20 +155,28 @@ def _candidatas(agora: datetime) -> list[dict]:
     return [l for l in resp.data or [] if vale_para_a_entrada(l, "ego_lead_em")]
 
 
-def _ja_escritas(ids: list[str]) -> set[tuple[str, str]]:
+def _ja_escritas(ids: list[str]) -> tuple[set[tuple[str, str]], dict[str, datetime]]:
+    """Eventos já escritos e, por entrada, até onde a conversa já foi escrita (`ate`; registos anteriores a 10/12 não o têm e
+    essas entradas não levam atualizações: escrevê-las agora repetiria conversas que as consultoras já trabalharam)."""
     if not ids:
-        return set()
+        return set(), {}
     r = (get_supabase().table("agente_sync_log").select("resumo").eq("tipo", "ego_nota")
          .in_("resumo->>meta_lead_id", ids).limit(1000).execute().data or [])
-    return {(x["resumo"].get("meta_lead_id"), x["resumo"].get("evento")) for x in r}
+    ate: dict[str, datetime] = {}
+    for x in r:
+        d = lpe._dt(x["resumo"]["ate"]) if x["resumo"].get("ate") else None
+        if d and (k := x["resumo"].get("meta_lead_id")) and (k not in ate or d > ate[k]):
+            ate[k] = d
+    return {(x["resumo"].get("meta_lead_id"), x["resumo"].get("evento")) for x in r}, ate
 
 
-def _registar(linha: dict, alvo: int, evento: str, resultado: dict, agora: datetime) -> None:
+def _registar(linha: dict, alvo: int, evento: str, resultado: dict, agora: datetime, ate: datetime | None = None) -> None:
     """Sem este registo a nota repetia-se na volta seguinte. Se falhar, só se regista o aviso (a nota já está no eGO)."""
     try:
         get_supabase().table("agente_sync_log").insert({"tipo": "ego_nota", "origem": "cron", "resumo": {
             "meta_lead_id": linha["meta_lead_id"], "contacto_id": str(linha["id"]), "evento": evento,
-            "lead_id": alvo, "onde": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat()}}).execute()
+            "lead_id": alvo, "onde": resultado["objeto"], "nota_id": resultado["nota_id"], "agora_utc": agora.isoformat(),
+            **({"ate": ate.isoformat()} if ate else {})}}).execute()
     except Exception:
         logger.exception("Nota %s da lead %s escrita no eGO mas por registar: pode repetir-se", evento, linha.get("id"))
 
@@ -160,7 +190,7 @@ def notas_para_ego(agora: datetime | None = None) -> dict:
         return contagem
     try:
         candidatas = _candidatas(agora)
-        feitas = _ja_escritas([l["meta_lead_id"] for l in candidatas])
+        feitas, ate_de = _ja_escritas([l["meta_lead_id"] for l in candidatas])
         for linha in candidatas:
             tel = lpe.telefone_da_linha(linha)
             mensagens, atividade = [], None
@@ -169,6 +199,9 @@ def notas_para_ego(agora: datetime | None = None) -> dict:
                 mensagens = lpe._mensagens_do(tel, lpe._dt(linha.get("meta_created_at")))
             eventos = [(e, t) for e in eventos_da_linha(linha, atividade, agora) if (linha["meta_lead_id"], e) not in feitas
                        and (t := texto_da_nota(e, linha, mensagens, agora))]
+            ate = ate_de.get(linha["meta_lead_id"])
+            if ate and (atividade is None or atividade <= agora - JANELA_ASSENTE) and (t := texto_da_atualizacao(mensagens, ate)):
+                eventos.append(("atualizacao", t))
             if not eventos:
                 continue
             alvo, objeto = linha.get("ego_lead_id"), None
@@ -187,7 +220,7 @@ def notas_para_ego(agora: datetime | None = None) -> dict:
                     logger.exception("Falha a escrever a nota %s da lead %s no eGO", evento, linha.get("id"))
                     contagem["erros"] += 1
                     break  # os eventos seguintes desta lead esperam: as notas seguem a ordem em que aconteceram
-                _registar(linha, int(alvo), evento, r, agora)
+                _registar(linha, int(alvo), evento, r, agora, _ultima_hora(mensagens) if evento in ("respondeu", "atualizacao") else None)
                 contagem["escritas"] += 1
     except Exception:
         logger.exception("Falha na volta das notas para o eGO")

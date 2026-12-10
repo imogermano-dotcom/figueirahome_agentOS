@@ -479,11 +479,12 @@ def _so_cortesia(texto: str) -> bool:
     return all(p in _CORTESIA for p in re.findall(r"\w+", texto.lower()))
 
 
-def respostas_da_pessoa(mensagens: list[dict]) -> str:
+def respostas_da_pessoa(mensagens: list[dict], continuacao: bool = False) -> str:
     """O que a pessoa respondeu, em pares «pergunta da Matilde → resposta», para a consultora saber o que já foi apurado
     (orçamento, zona, tipologia…) sem ler a conversa. A 1.ª fala vai como «Pediu»; o que diz sem lhe terem perguntado,
     como «Disse»; agradecimentos e despedidas ficam de fora. Cabe em `_MAX_RESPOSTAS_OBS`: se não couber, caem as mais antigas.
-    Vazio se a pessoa nunca escreveu. Sem IA: texto dela cortado, nada inventado."""
+    Vazio se a pessoa nunca escreveu. Sem IA: texto dela cortado, nada inventado. `continuacao`: trecho de uma conversa já resumida
+    (nota de atualização), sem «Pediu»."""
     itens: list[str] = []
     anterior = ""  # texto da última mensagem da Matilde
     for m in mensagens:
@@ -496,9 +497,9 @@ def respostas_da_pessoa(mensagens: list[dict]) -> str:
             anterior = texto
             continue
         resposta = " ".join(texto.split())[:_RESPOSTA_OBS]
-        if e_fecho_da_pessoa(texto) or (itens and _so_cortesia(texto)):
+        if e_fecho_da_pessoa(texto) or ((itens or continuacao) and _so_cortesia(texto)):
             continue
-        if not itens:
+        if not itens and not continuacao:
             itens.append(f"Pediu: {resposta}")
         elif pergunta := _perguntas(anterior):
             itens.append(f"{pergunta} → {resposta}")
