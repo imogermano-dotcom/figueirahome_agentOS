@@ -24,7 +24,8 @@ def test_falta_confirmada_so_se_repete_na_verificacao_anterior():
 class _BD:
     """Duplo de `contactos` + `agente_sync_log`."""
 
-    def __init__(self, meta_created_at, log=()):
+    def __init__(self, meta_created_at, log=(), vender=()):
+        self.vender = [{"criado_em": c} for c in vender]
         self.contactos, self.log, self.inseridos, self._t, self._tipo = [{"meta_created_at": m} for m in meta_created_at], list(log), [], None, None
         self.filtros = []
 
@@ -49,6 +50,8 @@ class _BD:
     def execute(self):
         if self._t == "contactos":
             return type("R", (), {"data": self.contactos})()
+        if self._t == "vender_leads":
+            return type("R", (), {"data": self.vender})()
         return type("R", (), {"data": [l for l in self.log if l["tipo"] == self._tipo][:1] if self._tipo else []})()
 
 
@@ -169,3 +172,32 @@ def test_endpoint_valida_os_ids():
     for mau in ({"2026-11-03": ["abc"]}, {"2026-11-03": ["12"]}, {"hoje": ["1234567890"]}):
         with pytest.raises(ValidationError):
             LeadsDaMeta(dias={"2026-11-03": 1}, ids=mau)
+
+
+def test_site_conta_contra_vender_leads_e_so_avisa_na_segunda(monkeypatch):
+    bd = _BD([NOITE], vender=[NOITE])
+    enviados = _usa(monkeypatch, bd)
+    r = v.verificar({"2026-11-03": 1}, site={"2026-11-03": 2}, total={"2026-11-03": 3})
+    assert r["diferencas"] == {} and r["diferencas_site"] == {"2026-11-03": 1} and not r["avisou"] and enviados == []
+    assert bd.inseridos[0]["resumo"]["total"] == {"2026-11-03": 3}
+    bd.log = [{"tipo": v.TIPO_VERIFICACAO, "resumo": bd.inseridos[0]["resumo"]}]
+    r = v.verificar({"2026-11-03": 1}, site={"2026-11-03": 2})
+    assert r["avisou"] and len(enviados) == 1 and "landing page" in enviados[0][0] and "pixel 2" in enviados[0][1]
+    assert bd.inseridos[-1]["resumo"]["faltam_site"] == {"2026-11-03": 1}
+
+
+def test_pixel_a_menos_nao_avisa(monkeypatch):
+    bd = _BD([NOITE], vender=[NOITE, NOITE])  # 2 pedidos, o pixel só contou 1 (consentimento, bloqueadores)
+    _usa(monkeypatch, bd)
+    assert v.verificar({"2026-11-03": 1}, site={"2026-11-03": 1})["diferencas_site"] == {}
+
+
+def test_endpoint_aceita_site_vazio_e_rejeita_site_invalido():
+    from pydantic import ValidationError
+
+    from app.api.leads_vigia import LeadsDaMeta
+
+    assert LeadsDaMeta(dias={"2026-11-03": 1}, dias_site={}).dias_site is None
+    LeadsDaMeta(dias={"2026-11-03": 1}, dias_site={"2026-11-03": 2}, dias_total={"2026-11-03": 3})
+    with pytest.raises(ValidationError):
+        LeadsDaMeta(dias={"2026-11-03": 1}, dias_site={"2026-11-03": -1})

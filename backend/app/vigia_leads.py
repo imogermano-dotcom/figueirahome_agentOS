@@ -3,6 +3,7 @@
 O n8n pede à Marketing API (conta de anúncios) as leads por dia e manda-as para `POST /api/leads/meta/reconciliar`.
 Só avisa quando a Meta tem MAIS do que o Supabase em duas verificações seguidas (a lead recém-chegada ainda vem a caminho)
 e não repete o mesmo aviso em menos de 12 h. Diz quantas faltam e em que dia; se o n8n mandar também os ids (`ids`), diz quais.
+As leads do pixel (landing page /vender) vêm à parte em `site` e comparam-se com `vender_leads` (Fase 2b).
 ponytail: leads de recrutamento/angariação da mesma conta contam no Supabase e podem tapar a falta de uma de compra;
 se a conta passar a misturar campanhas, separar a contagem por campanha/formulário.
 """
@@ -34,6 +35,20 @@ def contar_no_supabase(dias: list[str]) -> dict[str, int]:
     contagem = dict.fromkeys(dias, 0)
     for l in linhas:
         dia = datetime.fromisoformat(l["meta_created_at"].replace("Z", "+00:00")).astimezone(LISBOA).date().isoformat()
+        if dia in contagem:
+            contagem[dia] += 1
+    return contagem
+
+
+def contar_pedidos_do_site(dias: list[str]) -> dict[str, int]:
+    """Pedidos da landing page (`vender_leads`, não anulados) por dia de Lisboa. Todos, não só `origem='meta'`:
+    o pixel atribui ao anúncio quem clicou dias antes e voltou por outro caminho."""
+    desde = datetime.combine(date.fromisoformat(min(dias)), datetime.min.time(), tzinfo=LISBOA).astimezone(timezone.utc)
+    linhas = (get_supabase().table("vender_leads").select("criado_em")
+              .is_("anulado_em", "null").gte("criado_em", desde.isoformat()).limit(5000).execute().data or [])
+    contagem = dict.fromkeys(dias, 0)
+    for l in linhas:
+        dia = datetime.fromisoformat(l["criado_em"].replace("Z", "+00:00")).astimezone(LISBOA).date().isoformat()
         if dia in contagem:
             contagem[dia] += 1
     return contagem
@@ -106,28 +121,52 @@ def texto_do_alerta(faltam: dict[str, int], meta: dict[str, int], supabase: dict
     return "\n".join(linhas)
 
 
-def verificar(meta: dict[str, int], dry: bool = False, ids: dict[str, list[str]] | None = None) -> dict:
+def texto_do_alerta_site(faltam: dict[str, int], pixel: dict[str, int], pedidos: dict[str, int]) -> str:
+    linhas = ["O pixel da Meta contou mais pedidos na landing page do que os gravados em vender_leads (duas verificações seguidas):", ""]
+    linhas += [f"  {d}: pixel {pixel[d]} · vender_leads {pedidos.get(d, 0)} · faltam {faltam[d]}" for d in sorted(faltam)]
+    linhas += ["", "Ver se o formulário da página /vender grava (abrir a página, logs do backend à hora). O pixel conta a menos, "
+               "por isso mais no pixel do que na tabela quer dizer pedido perdido. Se outra página com pixel enviar «Lead», é falso alarme."]
+    return "\n".join(linhas)
+
+
+def verificar(meta: dict[str, int], dry: bool = False, ids: dict[str, list[str]] | None = None,
+              site: dict[str, int] | None = None, total: dict[str, int] | None = None) -> dict:
     """Uma verificação. Nunca escreve nem envia com `dry`. O envio falha para o lado de avisar a mais.
-    `ids` (opcional): ids das leads por dia segundo a Meta, para dizer quais faltam."""
+    `meta`: leads de formulário por dia; `ids` (opcional): os ids delas, para dizer quais faltam.
+    `site` (opcional): leads do pixel (landing page) por dia, comparadas com `vender_leads`. `total`: só registado."""
     supabase = contar_no_supabase(list(meta))
     atuais = diferencas(meta, supabase)
-    anterior = _ultimo(TIPO_VERIFICACAO, JANELA_VERIFICACAO_H)
-    faltam = confirmadas(atuais, (anterior or {}).get("resumo", {}).get("diferencas", {}))
+    anterior = (_ultimo(TIPO_VERIFICACAO, JANELA_VERIFICACAO_H) or {}).get("resumo", {})
+    faltam = confirmadas(atuais, anterior.get("diferencas", {}))
     resposta = {"meta": meta, "supabase": supabase, "diferencas": atuais, "confirmadas": faltam, "avisou": False}
+    registo = {"diferencas": atuais, "meta": meta, "supabase": supabase}
+    faltam_site = {}
+    if site:
+        pedidos = contar_pedidos_do_site(list(site))
+        atuais_site = diferencas(site, pedidos)
+        faltam_site = confirmadas(atuais_site, anterior.get("diferencas_site", {}))
+        resposta |= {"site": site, "vender_leads": pedidos, "diferencas_site": atuais_site, "confirmadas_site": faltam_site}
+        registo |= {"site": site, "vender_leads": pedidos, "diferencas_site": atuais_site}
+    if total:
+        registo["total"] = total
     if dry:
         return resposta
-    _registar(TIPO_VERIFICACAO, {"diferencas": atuais, "meta": meta, "supabase": supabase})
-    if not faltam:
+    _registar(TIPO_VERIFICACAO, registo)
+    if not faltam and not faltam_site:
         return resposta
     ultimo = _ultimo(TIPO_ALERTA, REPETIR_ALERTA_H)
-    if ultimo and ultimo["resumo"].get("faltam") == faltam:
+    if ultimo and ultimo["resumo"].get("faltam") == faltam and ultimo["resumo"].get("faltam_site", {}) == faltam_site:
         return resposta | {"repetido": True}
-    try:
-        ids_falta = ids_em_falta(ids, list(faltam)) if ids else {}
-    except Exception:
-        logger.exception("Falha a comparar os ids das leads da Meta")  # o aviso sai na mesma, só sem os ids
-        ids_falta = {}
-    notificar(f"Leads da Meta em falta no Supabase: {sum(faltam.values())}", texto_do_alerta(faltam, meta, supabase, ids_falta, ids),
-              para_extra=_alertas_extra())
-    _registar(TIPO_ALERTA, {"faltam": faltam, "ids_em_falta": ids_falta})
+    ids_falta = {}
+    if faltam:
+        try:
+            ids_falta = ids_em_falta(ids, list(faltam)) if ids else {}
+        except Exception:
+            logger.exception("Falha a comparar os ids das leads da Meta")  # o aviso sai na mesma, só sem os ids
+        notificar(f"Leads da Meta em falta no Supabase: {sum(faltam.values())}", texto_do_alerta(faltam, meta, supabase, ids_falta, ids),
+                  para_extra=_alertas_extra())
+    if faltam_site:
+        notificar(f"Pedidos da landing page em falta: {sum(faltam_site.values())}",
+                  texto_do_alerta_site(faltam_site, site, resposta["vender_leads"]), para_extra=_alertas_extra())
+    _registar(TIPO_ALERTA, {"faltam": faltam, "faltam_site": faltam_site, "ids_em_falta": ids_falta})
     return resposta | {"avisou": True, "ids_em_falta": ids_falta}

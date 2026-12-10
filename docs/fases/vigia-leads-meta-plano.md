@@ -70,3 +70,16 @@ O nó `Meta Lead Info` do fluxo principal usa a MESMA credencial, por isso um to
 O backend (`notificacoes.falha_de_workflow`, `6eed923`, v214) manda email a `notificacoes_para` + `ALERTAS_PARA`, **1 por fluxo em 12 h**, e regista `n8n_falha` em `agente_sync_log`. **Provado a 10/11 com «Execute workflow» no «Alerta de falhas» (email recebido, `n8n_falha` registado); ainda sem uma falha espontânea.** Limites: backend em baixo = sem email; n8n parado ou fluxo desligado não se detetam.
 
 **Prevenção:** lembrete aos ~50 dias para reautenticar a ligação do Make; token do n8n de utilizador do sistema (não expira).
+
+## Fase 2b — Leads da landing page contadas à parte (10/12/2026)
+
+**Problema:** o nó «Contar leads por dia» usa o `action_type` `lead`, que é o **total** da Meta: formulários instantâneos **mais** o pixel do site (página /vender, campanha de angariação). As leads do pixel não chegam a `contactos` (vão para `vender_leads`), por isso cada pedido da página aparecia como «lead em falta» (02–09/12: as diferenças batem com os pedidos da página, ver memória de 02/12).
+
+**Porque não subtrair `vender_leads` no backend:** o pixel conta a menos (consentimento, bloqueadores): a 06/12 e 09/12 a página teve 2 pedidos e o pixel 1. Subtrair tapava uma lead de formulário que faltasse de facto.
+
+**Desenho:** duas comparações, cada uma contra a sua tabela.
+1. **n8n:** `dias` = só formulários (`onsite_conversion.lead_grouped`; sem ele, `lead` − `offsite_conversion.fb_pixel_lead`); campo novo `dias_site` = `offsite_conversion.fb_pixel_lead`. A 1.ª versão manda também o `lead` total em `dias_total` (só registado) para confirmar nos registos que formulários + pixel = total.
+2. **Backend:** `dias` contra `contactos` como hoje. `dias_site` contra **todos** os pedidos de `vender_leads` não anulados (não só `origem='meta'`: o pixel atribui ao anúncio quem clicou dias antes e voltou por outro caminho). Avisa só se o pixel tiver **mais** do que a tabela (pedido da página perdido); mesma regra das 2 verificações seguidas e do aviso não repetido em 12 h. Sem `dias_site` (fluxo antigo) tudo fica como hoje.
+3. **Ordem:** backend (testes, deploy) → nó do n8n editado pela API (fechar antes o separador do fluxo no browser) → ver 2–3 registos `vigia_leads_meta` com as três contagens.
+
+**Limite:** se outra página com pixel (site, outras LPs) disparar `Lead` atribuído a anúncios, o lado do site dá falso alarme; ver nos registos antes de confiar.
