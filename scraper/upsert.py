@@ -197,8 +197,9 @@ def _gemeos_por_telefone(supabase, limpos: list[dict], completar: bool) -> dict:
     """Pedido #27 (25/11): antes de criar uma linha com `ego_link` novo, ver se a pessoa já existe sem identificação do eGO
     (pipeline, site) com o mesmo telefone noutro formato. Uma só candidata e nome compatível: completa-a (`ego_link`,
     `ego_person_id`) para o upsert a atualizar em vez de criar outra. Várias ou nome sem relação: cria como hoje e conta.
-    Com `completar=False` só conta. Nunca levanta e nunca devolve nomes. Candidata de assistente ou da Meta (`agente`,
-    `meta_lead_id`) não se completa: o upsert seguinte reescrevia-lhe a PK `(nome, criado_em)` (158 de 7 552, medido a 26/11).
+    Com `completar=False` só conta. Nunca levanta e nunca devolve nomes. Candidata de assistente (`agente`) não se completa.
+    Desde 11/12 (#27, etapa de 11/12) a da Meta, do site e do FSBO completa-se: 64 dos 81 repetidos desde 02/12 vinham daí;
+    o upsert não lhe toca no nome, `criado_em` nem contactos preenchidos (`_protegidos`).
     `ids_completados` (só uuids) é a reversão: `ego_link` e `ego_person_id` a NULL nessa linha.
     ponytail: `ilike %9 dígitos%` não apanha números guardados com espaços (0 nos duplicados medidos a 26/11)."""
     r = {"completados_por_telefone": 0, "completaria_por_telefone": 0, "duplicados_por_resolver": 0, "erros_procura": 0,
@@ -226,7 +227,7 @@ def _gemeos_por_telefone(supabase, limpos: list[dict], completar: bool) -> dict:
             if not candidatas:
                 continue
             unica = next(iter(candidatas.values()))
-            if len(candidatas) == 1 and _mesmo_nome(x.get("nome"), unica.get("nome")) and not (unica.get("agente") or unica.get("meta_lead_id")):
+            if len(candidatas) == 1 and _mesmo_nome(x.get("nome"), unica.get("nome")) and not unica.get("agente"):
                 if not completar:
                     r["completaria_por_telefone"] += 1
                     continue
@@ -247,18 +248,50 @@ def _gemeos_por_telefone(supabase, limpos: list[dict], completar: bool) -> dict:
     return r
 
 
+_CONTACTOS_DA_LINHA = ("telefone", "telemovel", "email")
+
+
+def _protegidos(supabase, limpos: list[dict]) -> list[dict]:
+    """Linha que já existe e não nasceu do scraper (`origem` meta, site, fsbo…; o trigger da `0042`/`0062` mantém-na): o upsert
+    não lhe muda `nome` nem `criado_em` (a PK; o portal e `leads_angariacao` ligam por ela) e só preenche telefone/email vazios
+    (#27, etapa de 11/12). Falha na leitura: grava como antes, que é o comportamento de 26/11."""
+    links = [x["ego_link"] for x in limpos if x.get("ego_link")]
+    try:
+        de_fora = {}
+        for i in range(0, len(links), _LOTE_LINKS):
+            for c in (supabase.table("contactos").select("ego_link,origem," + ",".join(_CONTACTOS_DA_LINHA))
+                      .in_("ego_link", links[i : i + _LOTE_LINKS]).execute().data):
+                if c.get("origem") not in (None, "scraper"):
+                    de_fora[c["ego_link"]] = c
+    except Exception:
+        logger.exception("Falha a ler as linhas a proteger (contactos)")
+        return limpos
+    saida = []
+    for x in limpos:
+        linha = de_fora.get(x.get("ego_link"))
+        if linha:
+            x = {k: v for k, v in x.items() if k not in ("nome", "criado_em") and not (k in _CONTACTOS_DA_LINHA and linha.get(k))}
+            x["_atualizar"] = True  # sem a PK, o upsert falhava no NOT NULL: vai por UPDATE
+        saida.append(x)
+    return saida
+
+
 def _upsert_contactos(supabase, records: list[dict]) -> dict:
     """Registo a registo: sucesso conta, registo impossível salta e fica no
     resumo. O que não pode acontecer é um registo mau levar o lote atrás."""
     chave = _CONFLICT_KEYS["contactos"]
     limpos = _dedupe([_strip_none(r) for r in records], chave)
     gemeos = _gemeos_por_telefone(supabase, limpos, bool(os.environ.get("COMPLETAR_POR_TELEFONE")))
+    limpos = _protegidos(supabase, limpos)
     ok = 0
     ignorados: dict[str, list[str]] = {}
     on_conflict = ",".join(chave)
     for r in limpos:
         try:
-            supabase.table("contactos").upsert([r], on_conflict=on_conflict).execute()
+            if r.pop("_atualizar", False):
+                supabase.table("contactos").update(r).eq("ego_link", r["ego_link"]).execute()
+            else:
+                supabase.table("contactos").upsert([r], on_conflict=on_conflict).execute()
             ok += 1
         except APIError as e:
             motivo = _ERROS_POR_REGISTO.get(e.code)
@@ -514,11 +547,27 @@ def demo() -> None:
     assert r == {"completados_por_telefone": 1, "completaria_por_telefone": 0, "duplicados_por_resolver": 2, "erros_procura": 0,
                  "ids_completados": ["a"], "ids_completados_omitidos": 0}, r
     assert bd.atualizacoes == [("a", {"ego_link": "L1", "ego_person_id": 1})], bd.atualizacoes
-    # candidata de um assistente ou da Meta: não se completa (o upsert seguinte reescrevia-lhe a PK); conta como duplicado
-    for marca in ({"agente": "a1_vendedor"}, {"meta_lead_id": "123"}):
-        bd = _Gem([{"id": "m", "nome": "Ana Maria Silva", "telefone": "912345678", "telemovel": None, "ego_link": None, "ego_person_id": None, **marca}])
-        r = _gemeos_por_telefone(bd, novos[:1], completar=True)
-        assert r["duplicados_por_resolver"] == 1 and r["completados_por_telefone"] == 0 and bd.atualizacoes == [] and r["ids_completados"] == [], (marca, r)
+    # candidata de um assistente: não se completa, conta como duplicado; a da Meta completa-se desde 11/12 (#27)
+    bd = _Gem([{"id": "m", "nome": "Ana Maria Silva", "telefone": "912345678", "telemovel": None, "ego_link": None, "ego_person_id": None, "agente": "a1_vendedor"}])
+    r = _gemeos_por_telefone(bd, novos[:1], completar=True)
+    assert r["duplicados_por_resolver"] == 1 and r["completados_por_telefone"] == 0 and bd.atualizacoes == [] and r["ids_completados"] == [], r
+    bd = _Gem([{"id": "m", "nome": "Ana", "telefone": "912345678", "telemovel": None, "ego_link": None, "ego_person_id": None, "meta_lead_id": "123"}])
+    r = _gemeos_por_telefone(bd, novos[:1], completar=True)
+    assert r["completados_por_telefone"] == 1 and bd.atualizacoes == [("m", {"ego_link": "L1", "ego_person_id": 1})], r
+    # linha que não nasceu do scraper: sem nome nem criado_em, só contactos vazios, e marcada para UPDATE (sem a PK o upsert falhava)
+    bd = _Gem([{"ego_link": "L1", "origem": "meta", "telefone": "912345678", "telemovel": None, "email": None},
+               {"ego_link": "L5", "origem": "scraper", "telefone": "1", "telemovel": None, "email": None}])
+    vindos = [{"nome": "Ana Silva", "criado_em": "2026-12-11", "ego_link": "L1", "ego_person_id": 1, "telefone": "00351912345678",
+               "telemovel": "00351912345678", "email": "a@example.com"},
+              {"nome": "Nova", "criado_em": "2026-12-11", "ego_link": "L5", "telefone": "936666666"},
+              {"nome": "Sem Link", "criado_em": "2026-12-11"}]
+    p = _protegidos(bd, vindos)
+    assert p[0] == {"ego_link": "L1", "ego_person_id": 1, "telemovel": "00351912345678", "email": "a@example.com", "_atualizar": True}, p[0]
+    assert p[1] == vindos[1] and p[2] == vindos[2], p
+    class _Cai(_Gem):
+        def in_(self, *_a):
+            raise RuntimeError("ligação perdida")
+    assert _protegidos(_Cai([]), vindos) == vindos
     # os ids guardados têm limite por corrida; o resto só se conta
     global _MAX_IDS_COMPLETADOS
     maximo, _MAX_IDS_COMPLETADOS = _MAX_IDS_COMPLETADOS, 1

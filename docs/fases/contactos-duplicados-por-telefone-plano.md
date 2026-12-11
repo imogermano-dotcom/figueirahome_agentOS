@@ -57,3 +57,22 @@ Auto-testes em `upsert.py` (`python upsert.py`), com um Supabase de mentira como
 3. Deploy do `figueirahome-scraper` (de `scraper/`), com o interruptor vazio.
 4. Ver o resumo do cron das 03:37 de 26/11 (contagens por dia) e só depois ligar `COMPLETAR_POR_TELEFONE=1` e `flyctl secrets deploy`.
 5. Nota ao Miguel no #27 (reaberto) e CLAUDE.md; plano da fusão (ponto 2).
+
+## Etapa de 11/12/2026 — linhas da Meta, do site e do FSBO
+
+**Medido pelo Miguel:** 120 contactos criados pelo scraper desde 02/12; 81 já tinham outra linha com o mesmo número e em 64 essa
+linha era uma só, da Meta, sem `ego_person_id` e com o mesmo primeiro nome. A lead da Meta cria o contacto (n8n), a pessoa é
+depois criada no eGO e o sync, que excluía as linhas da Meta, inseria uma segunda.
+
+**Mudança (scraper, `upsert.py`):**
+- `_gemeos_por_telefone` deixa de excluir `meta_lead_id` (as de assistente continuam fora). Site e FSBO já entravam.
+- `_protegidos`: uma linha que já existe e cuja `origem` não é `scraper` (meta, site, fsbo…) é atualizada por `UPDATE` por
+  `ego_link`, sem `nome` nem `criado_em` (a PK) e só com telefone/email que estejam vazios. Vale para as completadas e para as
+  62 linhas da Meta que já tinham `ego_link` (contacto antigo reaproveitado pelo RPC), cujo nome e data eram reescritos todos os dias.
+- Falha a ler as linhas: grava como antes (upsert completo).
+
+**Migration `0062` (antes do deploy do scraper):** o trigger da `0042` punha `origem = 'scraper'` em qualquer linha com `ego_link`;
+passa a pôr só se a origem estiver vazia. Sem ela, uma linha do site ou do FSBO completada perdia a origem e deixava de estar protegida.
+
+**Medir:** no resumo das 03:37, `completados_por_telefone` sobe e os contactos novos com `origem = scraper` que repetem o número de
+uma linha da Meta descem para perto de 0. Reverter: os `ids_completados` (ego_link e ego_person_id a NULL).
