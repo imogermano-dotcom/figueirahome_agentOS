@@ -294,6 +294,31 @@ def precisa_de_pessoa(texto: str | None, canal: str = "whatsapp") -> str | None:
         return "mensagem para a equipa"
     return None
 
+# Rede em código da passagem entre assistentes (pedido #63): frases CLARAS de quem quer vender o seu imóvel ou trabalhar na agência,
+# ditas a quem não é a Bárbara nem a Inês. Mais apertadas do que o router (que apanha «avaliar», «consultor imobili…»): um comprador
+# diz «quanto vale», «está à venda?» e «falar com um consultor imobiliário».
+_IMOVEL = r"(casa|apartamento|moradia|terreno|im[óo]vel|propriedade|andar|loja|armaz[ée]m|pr[ée]dio|quinta|herdad\w*)"
+_QUER_VENDER = re.compile(
+    r"\b(quer\w*|queria\w*|pretend\w*|gostaria de|gostava de|vou|vamos|penso em|pensamos em|preciso de|precisamos de|decidi|decidimos)\b"
+    r"[^.?!]{0,25}\b(vender|(colocar|p[ôo]r)\b[^.?!]{0,30}\b[àa] venda|arrendar (a|o)s? (minh|nossa|nosso)\w*)"
+    r"|\btenho\b[^.?!]{0,50}\b(para|a) (vender|venda|arrendar)\b"
+    r"|\b(herd(ei|[áa]mos)|herdou|herdaram)\b[^.?!]{0,60}\b(vender|venda)\b"
+    r"|\bvender\b[^.?!]{0,12}\b(a|o|as|os) (minh|nossa|nosso)\w*\s*" + _IMOVEL, re.I)
+_NAO_VENDER = re.compile(r"\bn[ãa]o\b[^.?!]{0,20}\b(vender|venda|arrendar)\b", re.I)
+_QUER_TRABALHAR = re.compile(
+    r"\b(quer\w*|queria\w*|gostava|gostaria|pretend\w*)\b[^.?!]{0,15}\btrabalhar\b[^.?!]{0,25}\b(convosco|connosco|com v[óo]s|com voc[êe]s|na (vossa )?ag[êe]ncia|como consultor\w*)"
+    r"|\bfazer parte da (vossa |nossa )?equipa\b|\b(procuro|oferta de|vagas? de) emprego\b|\b(candidatar|candidatura)\b", re.I)
+
+
+def quer_passar_para(texto: str | None) -> str | None:
+    """`vender_ou_avaliar` ou `trabalhar` se a mensagem é um pedido claro, senão `None` (usa-se só quando o modelo não chamou `passar_para`)."""
+    t = texto or ""
+    if _QUER_TRABALHAR.search(t):
+        return "trabalhar"
+    if _QUER_VENDER.search(t) and not _NAO_VENDER.search(t):
+        return "vender_ou_avaliar"
+    return None
+
 
 def e_pedido_de_informacao(texto: str | None) -> bool:
     texto = texto or ""

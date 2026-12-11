@@ -48,13 +48,14 @@ from app.agents.broker.guards import (
     motivos_escalados,
     aceitou_contacto,
     precisa_de_pessoa,
+    quer_passar_para,
     tools_ja_usadas,
     normalizar_telefone,
     promover_se_qualificada,
     variantes_telefone,
 )
 from app.agents.broker.router import route
-from app.agents.broker.tools import execute_tool, tools_para
+from app.agents.broker.tools import DESTINOS_DA_PASSAGEM, execute_tool, tools_para
 from app.agents.voice.claude_agent import FIM_CHAMADA, _CORPO_SAUDACAO, instrucao_telefone, periodo_do_dia
 from app.config import settings
 from app.db.supabase_client import get_supabase
@@ -292,6 +293,8 @@ def _montar_system_prompt(
     escalados: list[str] = (), ja_usadas: list[str] = (), telefone: str | None = None,
 ) -> str:
     system_prompt = spec["prompt"] + perfil + extra + f"\n\n{_data_de_hoje()}"
+    if settings.encaminhar_entre_agentes and canal in _CANAL_PASSAGEM and "passar_para" in spec["tools"]:
+        system_prompt += _INSTRUCAO_PASSAGEM
     if canal == "site":
         system_prompt += _INSTRUCAO_IDENTIDADE_SITE
     elif canal == "whatsapp":
@@ -452,11 +455,46 @@ async def _escalar_se_precisa(mensagem: str, agente: str, canal: str, tools_usad
     return await _escalar()
 
 
+_NOME_PARA_NOTA = {A1: "a Matilde, a assistente de compra e arrendamento", A2: "a Maria, a assistente de atendimento", A3: "a Inês, a assistente de recrutamento"}
+_CANAL_PASSAGEM = ("whatsapp", "site")  # na voz a passagem fica fora desta fase
+
+
+_INSTRUCAO_PASSAGEM = (
+    "\n\nPASSAR A CONVERSA: se a pessoa quer VENDER ou ARRENDAR o seu imóvel (ou pedir uma avaliação) ou TRABALHAR na agência, "
+    "chama passar_para (destinos 'vender_ou_avaliar' ou 'trabalhar') em vez de escalar_para_humano e sem responderes tu: a assistente "
+    "certa continua no mesmo chat. Vale também para quem diz que quer vender E comprar. Quem pergunta se um imóvel está à venda, "
+    "quanto vale um anúncio ou quer falar com um consultor é comprador: não passes."
+)
+
+
+def _nota_de_passagem(de: str, para: str) -> str:
+    """Instrução ao assistente que recebe a conversa (pedido #63): mesmo chat, mesmo número, sem repetir o que já se sabe."""
+    quem = _NOME_PARA_NOTA.get(de, "outra assistente")
+    assunto = {A4: "vender ou arrendar o seu imóvel (angariação)", A3: "trabalhar na agência (recrutamento)"}.get(para, "comprar ou arrendar")
+    return (
+        f"\n\nEsta conversa começou com {quem} e passou para ti porque a pessoa quer {assunto}. Continuas no mesmo chat: "
+        "responde já à última mensagem, apresenta-te pelo teu nome numa frase curta, e não repitas perguntas a que a pessoa já respondeu "
+        "no histórico. Não digas que 'passas a conversa' nem que vais falar com outra pessoa. Se a pessoa disse também que quer comprar, "
+        "regista-o nas notas (tipo de imóvel, zona e orçamento) e diz que a consultora trata das duas coisas."
+    )
+
+
+def _passagem_pela_rede(agente: str, canal: str, mensagem: str, tools_usadas: list[str]) -> str | None:
+    """Rede em código da passagem: frase clara de venda/recrutamento e o modelo não chamou `passar_para`. Devolve o assistente de destino."""
+    if (not settings.encaminhar_entre_agentes or canal not in _CANAL_PASSAGEM or agente not in (A1, A2)
+            or "passar_para" in tools_usadas):
+        return None
+    destino = quer_passar_para(mensagem)
+    return DESTINOS_DA_PASSAGEM[destino] if destino else None
+
+
 def _detalhe_tool(bloco: dict) -> dict:
     """Nome da tool, e os argumentos apenas quando não carregam PII."""
     nome = bloco.get("name", "")
     if nome in _TOOLS_INPUT_SEGURO:
         return {"nome": nome, "input": bloco.get("input") or {}}
+    if nome == "passar_para":  # só o destino (enum): o `motivo` é texto livre e pode levar nomes
+        return {"nome": nome, "destino": (bloco.get("input") or {}).get("destino")}
     return {"nome": nome}
 
 
@@ -680,8 +718,11 @@ async def _responder_sem_lock(
     agente: str | None = None,
     telefone_voz: str | None = None,
     diferir: list | None = None,
+    passagem_de: str | None = None,
 ) -> str:
     conversa_id, mensagens, agente_atual = await load_conversation(canal, participante)
+    if passagem_de and mensagens and mensagens[-1].get("role") == "user" and mensagens[-1].get("content") == mensagem:
+        mensagens.pop()  # o 1.º turno (assistente que passou) já gravou esta mensagem numa conversa nova: o novo assistente volta a acrescentá-la
 
     # A conversa já acabou (a assistente despediu-se) e a pessoa só responde com emojis, «obrigado» ou «até logo»:
     # não se responde. Visto a 22/10: uma lead trocou ~40 mensagens de carinhas e «tchau» e o modelo respondeu a todas.
@@ -734,6 +775,10 @@ async def _responder_sem_lock(
                 guardado[agente] = await _contexto_inicial(telefone, thread_nova=False, agente=agente)
             perfil, template, lead = guardado[agente]
             template = None  # nunca na voz, mesmo que a leitura o devolva
+        elif passagem_de and agente in (A3, A4):
+            # A lead de compra (imóvel do anúncio, template) não descreve esta conversa: só o perfil já guardado.
+            perfil = await asyncio.get_event_loop().run_in_executor(None, _perfil_cliente, telefone)
+            template, lead = None, await lead_aberta(telefone)
         else:
             perfil, template, lead = await _contexto_inicial(
                 telefone, thread_nova=thread_nova, agente=agente
@@ -746,6 +791,8 @@ async def _responder_sem_lock(
         motivos_escalados(conversa_id), tools_ja_usadas(conversa_id),
     )
     system_prompt = _montar_system_prompt(spec, perfil, extra, canal, escalados, ja_usadas, telefone)
+    if passagem_de:
+        system_prompt += _nota_de_passagem(passagem_de, agente)
     contexto = {
         "canal": canal,
         "telefone": telefone,
@@ -782,7 +829,8 @@ async def _responder_sem_lock(
     forcar = None if canal == "voz" else spec.get("force")  # a tool forçada (pesquisa) não existe na voz
     # Sem este forcing o Claude ignorava as tools e prometia callbacks de
     # consultor — comportamento observado em produção (CLAUDE.md).
-    forcar_agora = bool(forcar and forcar[1].search(mensagem))
+    # Quem diz «quero vender a minha casa» não quer a pesquisa que «casa» dispara: passa-se a conversa (pedido #63).
+    forcar_agora = bool(forcar and forcar[1].search(mensagem) and not (settings.encaminhar_entre_agentes and quer_passar_para(mensagem)))
     tool_a_forcar = forcar[0] if forcar_agora else None
 
     # Mas a tool certa depende de quem está do outro lado. `_SEARCH_RE` inclui
@@ -817,7 +865,7 @@ async def _responder_sem_lock(
                 "max_tokens": MAX_TOKENS.get(canal, 512),
                 "temperature": _TEMPERATURE,
                 "system": system_payload,
-                "tools": tools_para(spec["tools"], canal),
+                "tools": tools_para([n for n in spec["tools"] if n != "passar_para" or settings.encaminhar_entre_agentes], canal),
                 "messages": claude_messages,
             }
             if tool_a_forcar and iteracao == 0:
@@ -912,6 +960,8 @@ async def _responder_sem_lock(
                         "content": saida,
                     })
                 claude_messages.append({"role": "user", "content": resultados})
+                if contexto.get("passar_para"):
+                    break  # passagem decidida: a resposta deste turno é a do novo assistente
                 continue
 
             motivo_paragem = data.get("stop_reason")
@@ -936,7 +986,7 @@ async def _responder_sem_lock(
         # esgotou as iterações só a chamar tools. Nos dois casos o histórico acaba
         # num tool_result — uma chamada final sem tools obriga-o a escrever, em vez
         # de a candidata receber "Ocorreu um erro".
-        if resposta == _ERRO and erro is None:
+        if resposta == _ERRO and erro is None and not contexto.get("passar_para"):
             erro = "sem_texto"
             try:
                 http_resp = await client.post(
@@ -957,6 +1007,26 @@ async def _responder_sem_lock(
             except Exception as exc:
                 logger.exception("Erro na chamada final sem tools (%s, %s)", agente, participante)
                 erro = f"sem_texto; {type(exc).__name__}: {exc}"[:500]
+
+    # Passagem (pedido #63): decidida pelo modelo (`passar_para`) ou pela rede em código. O turno repete-se do zero com o novo
+    # assistente sobre o mesmo histórico (um `tool_use` de uma tool que o destino não declara pode ser rejeitado pela API); este
+    # turno fica registado só como classificação. Uma passagem por conversa-turno: o destino nunca tem `passar_para`.
+    destino = contexto.get("passar_para")
+    if not destino and not passagem_de:
+        destino = _passagem_pela_rede(agente, canal, mensagem, tools_usadas)
+        if destino and not (await load_config(destino))[1]:
+            destino = None
+        if destino:
+            tools_usadas.append("passar_para")
+            tools_detalhe.append({"nome": "passar_para", "origem": "codigo", "destino": next(k for k, v in DESTINOS_DA_PASSAGEM.items() if v == destino)})
+    if destino and not passagem_de:
+        logger.info("Passagem %s -> %s (%s)", agente, destino, participante[-3:])
+        await _registar_interacao({
+            "conversa_id": conversa_id, "agente": agente, "canal": canal, "modelo": _MODEL, **tokens,
+            "custo_usd": calcular_custo(tokens, _MODEL), "latencia_ms": int((time.monotonic() - inicio) * 1000),
+            "iteracoes": iteracoes, "tools_usadas": tools_usadas or None, "tools_detalhe": tools_detalhe or None, "erro": erro,
+        })
+        return await _responder_sem_lock(canal, participante, mensagem, agente=destino, telefone_voz=telefone_voz, diferir=diferir, passagem_de=agente)
 
     ultima = next((m["content"] for m in reversed(mensagens[:-1]) if m.get("role") == "assistant" and isinstance(m.get("content"), str)), None)
     if await _escalar_se_precisa(mensagem, agente, canal, tools_usadas, contexto, ultima, diferir):

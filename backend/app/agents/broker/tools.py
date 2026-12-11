@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from anthropic import AsyncAnthropic
 
-from app.agents.broker.assistants import A1, A2, A3, A4, BROKER, NOME_A1, NOME_A3, NOME_A4
+from app.agents.broker.assistants import A1, A2, A3, A4, BROKER, NOME_A1, NOME_A3, NOME_A4, load_config
 from app.agents.broker.guards import (
     encerrar_lead_do_telefone,
     find_or_create_cliente,
@@ -205,6 +205,24 @@ TOOL_DEFINITIONS = [
                 "nota": {"type": "string", "description": "O que a pessoa disse, em poucas palavras — inclui prazo/motivo se houver"},
             },
             "required": ["motivo"],
+        },
+    },
+    {
+        "name": "passar_para",
+        "description": (
+            "Passa ESTA conversa a outra assistente da agência, no mesmo chat, quando a pessoa quer claramente outra coisa: "
+            "'vender_ou_avaliar' (quer vender ou arrendar o SEU imóvel, ou uma avaliação), 'trabalhar' (quer trabalhar na "
+            "agência) ou 'comprar_arrendar' (quer comprar ou arrendar). Só quando a intenção é clara; na dúvida, pergunta. "
+            "Quem quer vender e também comprar passa a 'vender_ou_avaliar' (a compra fica registada). Depois de a chamares "
+            "não escreves nada à pessoa: a outra assistente responde já a seguir."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "destino": {"type": "string", "enum": ["vender_ou_avaliar", "trabalhar", "comprar_arrendar"]},
+                "motivo": {"type": "string", "description": "O que a pessoa disse que justifica a passagem, em poucas palavras"},
+            },
+            "required": ["destino"],
         },
     },
     # ── Internas (só o assistente `broker`) ───────────────────
@@ -1247,6 +1265,29 @@ _CONSULTAS = {
 }
 
 
+# ── Passagem entre assistentes (pedido #63, `docs/fases/encaminhamento-entre-agentes-plano.md`) ───────────────────────────────
+# O modelo escolhe um destino de um enum fechado; o mapeamento para o assistente e quem pode passar para onde vivem aqui,
+# nunca no pedido nem no modelo. A3 e A4 não passam nada (sentido único). `broker` e `a2_geral` nunca são destino.
+DESTINOS_DA_PASSAGEM = {"vender_ou_avaliar": A4, "trabalhar": A3, "comprar_arrendar": A1}
+_PODE_PASSAR = {A1: ("vender_ou_avaliar", "trabalhar"), A2: ("vender_ou_avaliar", "trabalhar", "comprar_arrendar")}
+
+
+async def _passar_para(inputs: dict, contexto: dict) -> str:
+    """Só marca a passagem em `contexto["passar_para"]`; é o motor que repete o turno com o novo assistente."""
+    destino = inputs.get("destino")
+    de = contexto.get("agente")
+    if destino not in _PODE_PASSAR.get(de, ()):
+        return "Destino não permitido: continua tu a conversa (e usa escalar_para_humano se precisares de uma pessoa)."
+    if contexto.get("passar_para"):
+        return "Já passaste a conversa neste turno. Não escrevas nada."
+    novo = DESTINOS_DA_PASSAGEM[destino]
+    if not (await load_config(novo))[1]:
+        return "Essa assistente não está disponível: continua tu a conversa (e usa escalar_para_humano se precisares de uma pessoa)."
+    contexto["passar_para"] = novo
+    contexto["passar_motivo"] = (inputs.get("motivo") or "")[:300]
+    return "Passagem feita. Não escrevas nada à pessoa: a outra assistente responde a seguir."
+
+
 async def execute_tool(name: str, inputs: dict, contexto: dict | None = None) -> str:
     """Executa uma tool. `contexto` traz canal, telefone e origem da conversa."""
     contexto = contexto or {}
@@ -1265,6 +1306,8 @@ async def execute_tool(name: str, inputs: dict, contexto: dict | None = None) ->
             return await _escalar_para_humano(inputs, contexto)
         if name == "encerrar_lead":
             return await _encerrar_lead(inputs, contexto)
+        if name == "passar_para":
+            return await _passar_para(inputs, contexto)
 
         if name in _CONSULTAS:
             resultado = await _run(_CONSULTAS[name], inputs)

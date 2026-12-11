@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     voz_como_canal: bool = False
     # Streaming do modelo na voz: a frase sai antes de o modelo acabar de escrever a ferramenta (`voz-fluidez-plano.md`). Falso = pedido normal.
     voz_streaming: bool = False
+    # Passagem da conversa entre assistentes (tool `passar_para` + rede em código + webhook que respeita a passagem). Falso = como antes.
+    encaminhar_entre_agentes: bool = False  # `encaminhamento-entre-agentes-plano.md`, pedido #63
     # SSML no `speak`: pausa curta e controlada entre frases, em vez da pausa longa da voz (`voz-voz-e-pausas-plano.md`).
     # Falso = texto simples. `voz_pausa_ms` é a pausa entre frases; `voz_ritmo` (ex. «105%») acelera a fala, vazio = normal.
     voz_ssml: bool = False

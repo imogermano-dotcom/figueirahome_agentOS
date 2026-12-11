@@ -390,13 +390,14 @@ ASSISTENTES: dict[str, dict] = {
             "pedir_visita",
             "escalar_para_humano",
             "encerrar_lead",
+            "passar_para",  # só se `ENCAMINHAR_ENTRE_AGENTES` (o motor tira-a da lista sem o interruptor)
         ],
         "force": ("pesquisar_imoveis", _SEARCH_RE),
     },
     A2: {
         "nome": "A2 — Atendimento Geral",
         "prompt": _PROMPT_A2,
-        "tools": ["guardar_dados_cliente", "escalar_para_humano"],
+        "tools": ["guardar_dados_cliente", "escalar_para_humano", "passar_para"],
         "force": None,
     },
     A3: {

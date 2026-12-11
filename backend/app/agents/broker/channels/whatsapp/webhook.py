@@ -237,6 +237,11 @@ async def _handle_message(
             if telefone_lead:
                 agente = await agente_de_lead(telefone_lead)
                 await asyncio.get_event_loop().run_in_executor(None, _registar_outro_numero, from_number, agente)
+        if agente and settings.encaminhar_entre_agentes:
+            # Pedido #63: uma conversa passada à Bárbara ou à Inês não volta à Matilde só porque a pessoa tem lead de compra aberta.
+            _, _, atual = await load_conversation("whatsapp", from_number)
+            if atual in ("a3_recrutamento", "a4_angariador"):
+                agente = None  # o router é sticky e mantém quem já tem a conversa
         response = await responder(
             canal="whatsapp", participante=from_number, mensagem=text, agente=agente, telefone=telefone_lead
         )
