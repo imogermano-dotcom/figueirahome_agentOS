@@ -65,7 +65,7 @@ def test_rede_cria_a_lead_de_quem_respondeu_sem_esperar_2h(monkeypatch):
     bd = _BD([_linha(meta_created_at=ISO(0.5), template_enviado_em=ISO(0.5), respondeu_em=ISO(0.4))])
     enviados = []
     _usa(monkeypatch, bd, lambda *a: enviados.append(a) or "555")
-    monkeypatch.setattr(lp, "_mensagens_do", lambda tel, desde=None: [{"role": "user", "content": "Têm garagem?"}])
+    monkeypatch.setattr(lp, "_mensagens_do", lambda *a: [{"role": "user", "content": "Têm garagem?"}])
     r = lp.processar(AGORA)
     assert (r["criadas"], r["erros"]) == (1, 0) and len(enviados) == 1
     assert "respondeu à Matilde por WhatsApp" in enviados[0][3] and "sem resposta" not in enviados[0][3]
@@ -912,7 +912,7 @@ def test_cron_cria_a_lead_da_reentrada_com_o_imovel_da_entrada_e_nao_repete(monk
 def test_reentrada_com_conversa_antiga_nao_leva_o_resumo_da_entrada_anterior(monkeypatch):
     mensagens = [{"role": "user", "content": "Quero arrendar o outro imóvel"}]
     monkeypatch.setattr(lp, "get_supabase", lambda: type("B", (), {
-        "table": lambda s, n: s, "select": lambda s, *a: s, "eq": lambda s, *a: s, "in_": lambda s, *a: s,
+        "table": lambda s, n: s, "select": lambda s, *a: s, "eq": lambda s, *a: s, "in_": lambda s, *a: s, "gte": lambda s, *a: s,
         "order": lambda s, *a, **k: s, "limit": lambda s, *a: s,
         "execute": lambda s: type("R", (), {"data": [{"mensagens": mensagens, "atualizado_em": ISO(24 * 20)}]})()})())
     entrada = lp._dt(ISO(3))

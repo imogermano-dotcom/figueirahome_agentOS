@@ -13,8 +13,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from app.agents.broker.guards import (
-    _TAREFA_QUALIFICADA, e_fecho_da_pessoa, e_fora_do_alcance, e_mensagem_pre_preenchida, e_recusa, normalizar_telefone, vale_para_a_entrada,
-    variantes_telefone,
+    _TAREFA_QUALIFICADA, dados_do_formulario, e_fecho_da_pessoa, e_fora_do_alcance, e_mensagem_pre_preenchida, e_recusa, normalizar_email,
+    normalizar_telefone, vale_para_a_entrada, variantes_telefone,
 )
 from app.config import settings
 from app.db.supabase_client import get_supabase
@@ -413,21 +413,38 @@ def _candidatas(agora: datetime) -> list[dict]:
     return [l | {"acabou_de_entrar": True} for l in resp.data or [] if precisa_de_lead(l, agora) and elegivel(l, agora)][:LIMITE_POR_VOLTA]
 
 
-def _conversa_do(telefone: str, desde: datetime | None = None) -> tuple[datetime | None, list[str]]:
-    """Última atividade da conversa de WhatsApp deste número e o que a pessoa escreveu nela. As mensagens não têm hora:
-    uma conversa cuja última atividade é anterior a `desde` (a entrada Meta) é toda da entrada anterior e não conta.
+def _linha_da_conversa(telefone: str | None, desde: datetime | None, email: str | None = None) -> dict | None:
+    """A conversa de WhatsApp desta entrada (`atualizado_em`, `mensagens`) ou `None`. Primeiro pelo telefone da lead; se não houver
+    conversa desde `desde` (a entrada Meta), a que começa pela mensagem pré-preenchida com o email da lead: a pessoa escreveu de
+    OUTRO número (`docs/fases/lead-outro-numero-plano.md`, F2). Uma conversa anterior a `desde` é da entrada anterior e não conta.
+    ponytail: a procura por email lê até 300 conversas recentes; com muito volume, guardar o telefone de quem escreveu na lead."""
+    sb, pelo_telefone = get_supabase(), None
+    if telefone:
+        r = (sb.table("agente_conversas").select("atualizado_em,mensagens").eq("canal", "whatsapp")
+             .in_("participante", variantes_telefone(telefone)).order("atualizado_em", desc=True).limit(1).execute().data)
+        if r and not (desde and (a := _dt(r[0].get("atualizado_em"))) and a < desde):
+            pelo_telefone = r[0]
+            if any(m.get("role") == "user" and isinstance(m.get("content"), str) and not e_mensagem_pre_preenchida(m["content"])
+                   for m in r[0].get("mensagens") or []):
+                return pelo_telefone  # a pessoa escreveu deste número; só com o template (ou nada dela) procura-se a do outro número
+    email = normalizar_email(email)
+    if not email or not desde:
+        return pelo_telefone
+    for c in (sb.table("agente_conversas").select("atualizado_em,mensagens").eq("canal", "whatsapp")
+              .gte("atualizado_em", desde.isoformat()).order("atualizado_em", desc=True).limit(300).execute().data or []):
+        primeira = next((m.get("content") for m in c.get("mensagens") or [] if m.get("role") == "user"), None)
+        if isinstance(primeira, str) and (dados_do_formulario(primeira) or {}).get("email") == email:
+            return c
+    return pelo_telefone
+
+
+def _conversa_do(telefone: str | None, desde: datetime | None = None, email: str | None = None) -> tuple[datetime | None, list[str]]:
+    """Última atividade da conversa de WhatsApp desta entrada (`_linha_da_conversa`) e o que a pessoa escreveu nela.
     ponytail: uma conversa que atravessa a entrada (reaproveitada em <48 h) conta inteira; separar exigia hora por mensagem."""
-    resp = (
-        get_supabase().table("agente_conversas").select("atualizado_em,mensagens")
-        .eq("canal", "whatsapp").in_("participante", variantes_telefone(telefone))
-        .order("atualizado_em", desc=True).limit(1).execute()
-    )
-    if not resp.data:
+    linha = _linha_da_conversa(telefone, desde, email)
+    if not linha:
         return None, []
-    linha = resp.data[0]
     atividade = _dt(linha.get("atualizado_em"))
-    if desde and atividade and atividade < desde:
-        return None, []
     textos = [m["content"] for m in linha.get("mensagens") or [] if m.get("role") == "user" and isinstance(m.get("content"), str)
               and not e_mensagem_pre_preenchida(m["content"])]
     return atividade, textos
@@ -442,19 +459,10 @@ def procura_arrendar(textos: list[str]) -> bool:
     return any(_ARRENDAR.search(t) for t in textos)
 
 
-def _mensagens_do(telefone: str, desde: datetime | None = None) -> list[dict]:
-    """Mensagens (as duas partes) da conversa de WhatsApp deste número; vazio se a conversa é anterior a `desde` (ver `_conversa_do`)."""
-    resp = (
-        get_supabase().table("agente_conversas").select("mensagens,atualizado_em")
-        .eq("canal", "whatsapp").in_("participante", variantes_telefone(telefone))
-        .order("atualizado_em", desc=True).limit(1).execute()
-    )
-    if not resp.data:
-        return []
-    atividade = _dt(resp.data[0].get("atualizado_em"))
-    if desde and atividade and atividade < desde:
-        return []
-    return resp.data[0].get("mensagens") or []
+def _mensagens_do(telefone: str | None, desde: datetime | None = None, email: str | None = None) -> list[dict]:
+    """Mensagens (as duas partes) da conversa de WhatsApp desta entrada (`_linha_da_conversa`)."""
+    linha = _linha_da_conversa(telefone, desde, email)
+    return (linha or {}).get("mensagens") or []
 
 
 _FRASE_PERGUNTA = re.compile(r"[^.!?\n]*\?")
@@ -524,8 +532,7 @@ def _com_conversa(linha: dict) -> dict:
     if not (linha.get("respondeu_em") or linha.get("interesse_real_em")):
         return linha
     try:
-        tel = telefone_da_linha(linha)
-        mensagens = _mensagens_do(tel, _dt(linha.get("meta_created_at"))) if tel else []
+        mensagens = _mensagens_do(telefone_da_linha(linha), _dt(linha.get("meta_created_at")), linha.get("email"))
     except Exception:
         logger.exception("Falha a ler a conversa da lead %s", linha.get("id"))
         return linha
@@ -540,21 +547,16 @@ def _no_piloto(tel: str) -> bool:
     return modo == "1" or any(s.strip() and tel.endswith(s.strip()) for s in modo.split(","))
 
 
-def _conversa_depois(telefone: str, entrada: datetime | None, marca: datetime) -> tuple[datetime | None, list[dict]]:
-    """Última atividade da conversa deste número e as mensagens **depois de `marca`** (a lead criada), as duas partes, sem a
-    mensagem pré-preenchida. Só entram as que têm hora (`timestamp`): sem ela não há como saber se são posteriores."""
-    resp = (
-        get_supabase().table("agente_conversas").select("atualizado_em,mensagens")
-        .eq("canal", "whatsapp").in_("participante", variantes_telefone(telefone))
-        .order("atualizado_em", desc=True).limit(1).execute()
-    )
-    if not resp.data:
+def _conversa_depois(telefone: str | None, entrada: datetime | None, marca: datetime,
+                     email: str | None = None) -> tuple[datetime | None, list[dict]]:
+    """Última atividade da conversa desta entrada (`_linha_da_conversa`) e as mensagens **depois de `marca`** (a lead criada), as duas
+    partes, sem a mensagem pré-preenchida. Só entram as que têm hora (`timestamp`): sem ela não há como saber se são posteriores."""
+    linha = _linha_da_conversa(telefone, entrada, email)
+    if not linha:
         return None, []
-    atividade = _dt(resp.data[0].get("atualizado_em"))
-    if entrada and atividade and atividade < entrada:
-        return None, []
+    atividade = _dt(linha.get("atualizado_em"))
     depois = []
-    for m in resp.data[0].get("mensagens") or []:
+    for m in linha.get("mensagens") or []:
         ts = _dt(m.get("timestamp")) if isinstance(m.get("timestamp"), str) else None
         if ts and ts > marca and isinstance(m.get("content"), str) and not (m.get("role") == "user" and e_mensagem_pre_preenchida(m["content"])):
             depois.append(m)
@@ -597,7 +599,7 @@ def _candidatas_respondeu_depois(agora: datetime) -> list[dict]:
         tel = telefone_da_linha(l)
         if not tel or not _no_piloto(tel):
             continue
-        ultima, depois = _conversa_depois(tel, _dt(l.get("meta_created_at")), _dt(l["ego_lead_em"]))
+        ultima, depois = _conversa_depois(tel, _dt(l.get("meta_created_at")), _dt(l["ego_lead_em"]), l.get("email"))
         if not depois or not ultima or ultima > agora - timedelta(hours=JANELA_PARADA_HORAS):
             continue  # nada de novo, ou ainda a conversar: espera-se que assente para tratar uma vez com o resumo completo
         textos = [m["content"] for m in depois if m.get("role") == "user"]

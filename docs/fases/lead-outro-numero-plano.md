@@ -1,6 +1,6 @@
 # Fase — Lead da Meta que escreve de OUTRO número de WhatsApp
 
-Estado: **plano, nada implementado** (06/12/2026). Origem: verificação diária de 06/12, conversas C4 e C5.
+Estado: **F1 em produção desde 06/12 (`8995a6d`, v302); F2 (notas e email) em curso a 11/12.** Origem: verificação diária de 06/12, conversas C4 e C5.
 
 ## Problema
 
@@ -73,3 +73,20 @@ Esperado: **0 abrem em `a2_geral`**, 1.ª resposta com o imóvel do anúncio, `r
 - Conversas passadas (as 12): sem backfill.
 - Mensagens que não são a pré-preenchida, de números desconhecidos (continuam na Maria).
 - Casar por nome sozinho (`nome` nunca é identificador sozinho, CLAUDE.md).
+
+## F2 — notas para o eGO e email «respondeu depois» (11/12/2026)
+
+**Medido a 11/12:** 5 pessoas escreveram de outro número desde 06/12, todas na Matilde (F1 certa). 3 com conversa real e lead no eGO
+(entradas 08/12 e 10/12): **nenhuma nota «respondeu» e nenhum email** à consultora (uma só tem a nota de recusa, que vem de
+`nao_contactar_em`). Causa: `_conversa_do`, `_mensagens_do` e `_conversa_depois` (`leads_para_ego.py`, usados também por
+`notas_para_ego.py` e pelo OBS da lead criada) procuram a conversa só pelo telefone da lead.
+
+**Correção (só código):** uma função partilhada `_linha_da_conversa(telefone, desde, email)` substitui as três consultas. Primeiro por
+telefone, como hoje; se não houver conversa desta entrada, procura entre as conversas de WhatsApp com atividade desde a entrada a que
+**começa pela mensagem pré-preenchida com o email da lead** (`guards.dados_do_formulario`; a mais recente, se houver mais do que uma).
+Só corre para quem tem `respondeu_em` (marcado na lead certa pela F1), por isso o custo extra é pequeno.
+
+**Efeito ao ligar:** as 3 leads apanham-se sozinhas na volta seguinte (dentro das janelas de 14 e 7 dias): nota «respondeu» e email,
+1–3 dias atrasados. Na que já tem a nota de recusa, a nota «respondeu» fica depois dela.
+
+**Fica para depois:** escaladas com os dois números («Escreveu de …») e follow-ups do n8n para o número do formulário.

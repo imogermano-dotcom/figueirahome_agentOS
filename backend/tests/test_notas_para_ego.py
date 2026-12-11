@@ -74,8 +74,7 @@ def _preparar(monkeypatch, bd, *, ligado=True, escrever=None, conversa=None):
     monkeypatch.setattr(ego_api, "escrever_na_lead", escrever or _escrever)
     atividade, mensagens = conversa if conversa is not None else (AGORA - timedelta(hours=1), [
         {"role": "assistant", "content": "Qual o orçamento?"}, {"role": "user", "content": "Cerca de 200 mil"}])
-    monkeypatch.setattr(lpe, "_conversa_do", lambda *a, **k: (atividade, []))
-    monkeypatch.setattr(lpe, "_mensagens_do", lambda *a, **k: mensagens)
+    monkeypatch.setattr(lpe, "_linha_da_conversa", lambda *a, **k: {"atualizado_em": atividade and atividade.isoformat(), "mensagens": mensagens})
     return escritas
 
 

@@ -195,8 +195,8 @@ def notas_para_ego(agora: datetime | None = None) -> dict:
             tel = lpe.telefone_da_linha(linha)
             mensagens, atividade = [], None
             if tel and (linha.get("respondeu_em") or linha.get("follow_up_em")):
-                atividade = lpe._conversa_do(tel, lpe._dt(linha.get("meta_created_at")))[0]
-                mensagens = lpe._mensagens_do(tel, lpe._dt(linha.get("meta_created_at")))
+                conversa = lpe._linha_da_conversa(tel, lpe._dt(linha.get("meta_created_at")), linha.get("email"))  # 1 leitura, não 2
+                atividade, mensagens = lpe._dt((conversa or {}).get("atualizado_em")), (conversa or {}).get("mensagens") or []
             eventos = [(e, t) for e in eventos_da_linha(linha, atividade, agora) if (linha["meta_lead_id"], e) not in feitas
                        and (t := texto_da_nota(e, linha, mensagens, agora))]
             ate = ate_de.get(linha["meta_lead_id"])
