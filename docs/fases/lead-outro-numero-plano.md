@@ -1,6 +1,6 @@
 # Fase — Lead da Meta que escreve de OUTRO número de WhatsApp
 
-Estado: **F1 em produção desde 06/12 (`8995a6d`, v302); F2 (notas e email) em curso a 11/12.** Origem: verificação diária de 06/12, conversas C4 e C5.
+Estado: **F1 em produção desde 06/12 (`8995a6d`, v302); F2 (notas e email) em produção desde 11/12 (`8442071`, v309), provada com 2 leads reais.** Origem: verificação diária de 06/12, conversas C4 e C5.
 
 ## Problema
 
@@ -90,3 +90,8 @@ Só corre para quem tem `respondeu_em` (marcado na lead certa pela F1), por isso
 1–3 dias atrasados. Na que já tem a nota de recusa, a nota «respondeu» fica depois dela.
 
 **Fica para depois:** escaladas com os dois números («Escreveu de …») e follow-ups do n8n para o número do formulário.
+
+**Visto a 11/12 (produção):** …544 — nota «respondeu» nas observações às 09:50 UTC, email às 11:20 (2 h depois do lembrete das 09:12).
+…172 — nota na oportunidade às 09:21, mas o email não saía: `guards.e_recusa` lia «Mais não tenho entrada» como recusa (`não tenho`
+sozinho). Corrigido em `bae1d98` («não tenho/estou» só com «interesse/interessado»; «não quero/preciso/pretendo» só a acabar a frase
+ou com «mais»/«nada»); email às 13:20, na 1.ª volta depois do deploy.
