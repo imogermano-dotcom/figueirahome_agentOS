@@ -45,9 +45,12 @@ def test_fecho_da_pessoa_so_quando_nao_pede_nada():
 
 
 def test_recusa_curta_e_sem_pergunta():
-    for ok in ("Não estou interessada", "Não tenho interesse, obrigado", "Já não preciso", "Sem interesse", "Não me contacte mais"):
+    for ok in ("Não estou interessada", "Não tenho interesse, obrigado", "Já não preciso", "Sem interesse", "Não me contacte mais",
+               "Não quero", "Não quero, obrigado", "Não quero mais nada", "Não preciso.", "Não estou interessado"):
         assert guards.e_recusa(ok), ok
-    for nao in ("Estou interessado", "Não sei", "Não tenho interesse em arrendar? Quero comprar", "Quanto custa?", "", None):
+    for nao in ("Estou interessado", "Não sei", "Não tenho interesse em arrendar? Quero comprar", "Quanto custa?", "", None,
+                "Mais não tenho entrada", "Não tenho entrada", "Não estou em Portugal", "Não quero T1, quero T2",
+                "Não preciso de crédito"):
         assert not guards.e_recusa(nao), nao
 
 
