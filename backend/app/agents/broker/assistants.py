@@ -403,13 +403,13 @@ ASSISTENTES: dict[str, dict] = {
     A3: {
         "nome": "A3 — Recrutamento",
         "prompt": _PROMPT_A3,
-        "tools": ["guardar_dados_cliente", "escalar_para_humano", "encerrar_lead"],
+        "tools": ["guardar_dados_cliente", "escalar_para_humano", "encerrar_lead", "passar_para"],
         "force": None,
     },
     A4: {
         "nome": "A4 — Angariador",
         "prompt": _PROMPT_A4,
-        "tools": ["guardar_dados_cliente", "escalar_para_humano", "encerrar_lead"],
+        "tools": ["guardar_dados_cliente", "escalar_para_humano", "encerrar_lead", "passar_para"],
         "force": None,
     },
     BROKER: {

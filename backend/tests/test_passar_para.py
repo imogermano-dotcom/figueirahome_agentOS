@@ -58,11 +58,14 @@ def test_destinos_permitidos_por_assistente():
     assert _tool(A1, "vender_ou_avaliar")[1]["passar_para"] == A4
     assert _tool(A1, "trabalhar")[1]["passar_para"] == A3
     assert _tool(A2, "comprar_arrendar")[1]["passar_para"] == A1
+    assert _tool(A3, "vender_ou_avaliar")[1]["passar_para"] == A4  # F2: quem veio recrutar e diz que vende
+    assert _tool(A4, "comprar_arrendar")[1]["passar_para"] == A1  # F2: quem veio vender e só quer comprar
 
 
 @pytest.mark.parametrize("de,destino", [
     (A1, "comprar_arrendar"),      # nunca para si própria
-    (A3, "vender_ou_avaliar"), (A4, "comprar_arrendar"),  # A3 e A4 não passam nada (sentido único)
+    (A3, "trabalhar"), (A3, "comprar_arrendar"),           # a Inês só passa à Bárbara
+    (A4, "vender_ou_avaliar"), (A4, "trabalhar"),          # a Bárbara só passa à Matilde
     (A2, "broker"), (A2, "a2_geral"), (A2, None),         # fora do enum
 ])
 def test_destinos_proibidos(de, destino):
@@ -84,11 +87,25 @@ def test_so_uma_passagem_por_turno():
     assert "Já passaste" in asyncio.run(tools._passar_para({"destino": "trabalhar"}, ctx)) and ctx["passar_para"] == A4
 
 
-def test_so_a_matilde_e_a_maria_tem_a_tool_e_nunca_na_voz():
-    assert "passar_para" in assistants.ASSISTENTES[A1]["tools"] and "passar_para" in assistants.ASSISTENTES[A2]["tools"]
-    for a in (A3, A4):
-        assert "passar_para" not in assistants.ASSISTENTES[a]["tools"]
+def test_os_quatro_tem_a_tool_e_nunca_na_voz():
+    for a in (A1, A2, A3, A4):
+        assert "passar_para" in assistants.ASSISTENTES[a]["tools"]
     assert "passar_para" not in tools._TOOLS_DE_VOZ
+
+
+@pytest.mark.parametrize("texto", [
+    "Quero comprar um apartamento na Figueira", "Gostava de arrendar uma casa", "Procuro uma moradia para comprar",
+])
+def test_quer_comprar_claro(texto):
+    assert guards.quer_comprar(texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "Quero vender a minha casa e comprar outra",   # vende E compra: fica na Bárbara (decisão 4)
+    "Não quero comprar nada", "Quanto vale a minha casa?", "Moradia T4 em Buarcos", "Sim",
+])
+def test_quer_comprar_nao_passa(texto):
+    assert not guards.quer_comprar(texto)
 
 
 # ── um turno no motor ─────────────────────────────────────────────────────
@@ -217,10 +234,36 @@ def test_sem_interruptor_tudo_como_antes(motor, monkeypatch):
     assert len(motor["payloads"]) == 1
 
 
-def test_a_barbara_nao_passa_nada(motor):
-    motor["respostas"] += [_texto("Que tipo de imóvel é?")]
-    _turno("Quero comprar também", agente=A4)
-    assert "passar_para" not in {t["name"] for t in motor["payloads"][0]["tools"]} and len(motor["payloads"]) == 1
+def test_a_barbara_passa_quem_so_quer_comprar(motor):
+    motor["respostas"] += [_texto("Que tipo de imóvel é?"), _texto("Olá, sou a Matilde.")]
+    assert _turno("Afinal quero comprar um apartamento", agente=A4).endswith("Olá, sou a Matilde.")
+    assert motor["interacoes"][0]["tools_detalhe"] == [{"nome": "passar_para", "origem": "codigo", "destino": "comprar_arrendar"}]
+    assert motor["gravado"][-1][0] == A1
+    assert "passar_para" not in {t["name"] for t in motor["payloads"][1]["tools"]}
+    assert "regista-o ao escalar" not in motor["payloads"][1]["system"][0]["text"], "a nota do «também compra» é só para a Bárbara"
+
+
+def test_a_barbara_fica_se_vende_e_compra(motor):
+    motor["respostas"] += [_texto("Anotado, a consultora trata das duas coisas.")]
+    _turno("Quero vender a minha casa e comprar outra", agente=A4)
+    p = motor["payloads"][0]
+    assert len(motor["payloads"]) == 1 and motor["gravado"][-1][0] == A4
+    assert "tambem_procura_comprar" in p["system"][0]["text"] and "passar_para" in {t["name"] for t in p["tools"]}
+
+
+def test_a_ines_passa_quem_vende_mas_nao_quem_quer_trabalhar(motor):
+    motor["respostas"] += [_texto("Que tipo de imóvel?"), _texto("Olá, sou a Bárbara.")]
+    assert _turno("Afinal tenho um apartamento para vender", agente=A3).endswith("Olá, sou a Bárbara.")
+    assert motor["gravado"][-1][0] == A4
+    motor["payloads"].clear(); motor["gravado"].clear()
+    motor["respostas"] += [_texto("Conte-me da sua experiência.")]
+    _turno("Quero trabalhar convosco", agente=A3)
+    assert len(motor["payloads"]) == 1 and motor["gravado"][-1][0] == A3
+
+
+def test_o_aviso_tambem_procura_comprar_vai_no_bloco_da_escalada():
+    bloco = tools._bloco_imovel_a_angariar({"tipo_imovel": "moradia T4", "tambem_procura_comprar": "T2 na Figueira, até 200 000 €"})
+    assert "Também procura comprar:" in bloco and "T2 na Figueira, até 200 000 €" in bloco
 
 
 def test_conversa_nova_nao_duplica_a_mensagem_da_pessoa(motor):

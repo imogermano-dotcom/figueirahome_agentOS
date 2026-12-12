@@ -176,6 +176,7 @@ TOOL_DEFINITIONS = [
                 "zona_imovel": {"type": "string", "description": "Só em angariação: morada ou zona do imóvel"},
                 "outra_agencia": {"type": "string", "description": "Só em angariação: se já está com outra agência ou só particular"},
                 "detalhes_imovel": {"type": "string", "description": "Só em angariação: porta, andar e fração, tipologia e área, garagem, varandas, estado do imóvel (o que a pessoa disse)"},
+                "tambem_procura_comprar": {"type": "string", "description": "Só em angariação: se a pessoa também quer comprar ou arrendar, o que disse (tipo de imóvel, zona, orçamento)"},
                 "canal_valor": {"type": "string", "enum": ["email", "whatsapp"], "description": "Só na avaliação à distância: por onde a pessoa quer receber o valor indicativo"},
                 "email_valor": {"type": "string", "description": "Só na avaliação à distância, se o canal for email: o endereço"},
             },
@@ -969,7 +970,7 @@ def _bloco_imovel_a_angariar(inputs: dict) -> str | None:
         f"  {rotulo} {valor}"
         for rotulo, campo in (
             ("Tipo:          ", "tipo_imovel"), ("Zona/morada:   ", "zona_imovel"), ("Outra agência: ", "outra_agencia"),
-            ("Detalhes:      ", "detalhes_imovel"),
+            ("Detalhes:      ", "detalhes_imovel"), ("Também procura comprar: ", "tambem_procura_comprar"),
         )
         if (valor := str(inputs.get(campo) or "").strip())
     ]
@@ -1267,9 +1268,14 @@ _CONSULTAS = {
 
 # ── Passagem entre assistentes (pedido #63, `docs/fases/encaminhamento-entre-agentes-plano.md`) ───────────────────────────────
 # O modelo escolhe um destino de um enum fechado; o mapeamento para o assistente e quem pode passar para onde vivem aqui,
-# nunca no pedido nem no modelo. A3 e A4 não passam nada (sentido único). `broker` e `a2_geral` nunca são destino.
+# nunca no pedido nem no modelo. A3 só passa à Bárbara e a A4 só à Matilde (F2). `broker` e `a2_geral` nunca são destino.
 DESTINOS_DA_PASSAGEM = {"vender_ou_avaliar": A4, "trabalhar": A3, "comprar_arrendar": A1}
-_PODE_PASSAR = {A1: ("vender_ou_avaliar", "trabalhar"), A2: ("vender_ou_avaliar", "trabalhar", "comprar_arrendar")}
+_PODE_PASSAR = {
+    A1: ("vender_ou_avaliar", "trabalhar"),
+    A2: ("vender_ou_avaliar", "trabalhar", "comprar_arrendar"),
+    A3: ("vender_ou_avaliar",),  # F2: quem veio recrutar e diz que vende
+    A4: ("comprar_arrendar",),  # F2: quem veio vender e só quer comprar (se vende E compra, a Bárbara fica e avisa)
+}
 
 
 async def _passar_para(inputs: dict, contexto: dict) -> str:

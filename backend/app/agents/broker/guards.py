@@ -320,6 +320,21 @@ def quer_passar_para(texto: str | None) -> str | None:
     return None
 
 
+# F2 do #63: quem entrou pela Bárbara (vende) e diz que quer COMPRAR ou arrendar para si passa à Matilde. Quem diz que quer vender E
+# comprar fica na Bárbara (decisão 4: a compra vai como aviso na escalada), por isso `quer_vender` anula esta rede.
+_QUER_COMPRAR = re.compile(
+    r"\b(quer\w*|queria\w*|gostaria de|gostava de|pretend\w*|preciso de|precisamos de|vou|vamos|penso em)\b[^.?!]{0,25}\bcomprar\b"
+    r"|\b(quer\w*|queria\w*|gostaria de|gostava de|pretend\w*|procuro|procuramos|estou [àa] procura de)\b[^.?!]{0,25}\barrendar\b[^.?!]{0,12}\b(um|uma|uns|umas|casa|apartamento|moradia|quarto)\b"
+    r"|\b(procuro|procuramos|estou [àa] procura de|estamos [àa] procura de)\b[^.?!]{0,30}\b" + _IMOVEL + r"\b[^.?!]{0,30}\bpara (comprar|arrendar)\b", re.I)
+_NAO_COMPRAR = re.compile(r"\bn[ãa]o\b[^.?!]{0,20}\bcomprar\b", re.I)
+
+
+def quer_comprar(texto: str | None) -> bool:
+    """Pedido claro de compra/arrendamento para si, sem falar em vender o seu (usado só na rede da Bárbara)."""
+    t = texto or ""
+    return bool(_QUER_COMPRAR.search(t)) and not _NAO_COMPRAR.search(t) and not _QUER_VENDER.search(t)
+
+
 def e_pedido_de_informacao(texto: str | None) -> bool:
     texto = texto or ""
     if e_mensagem_pre_preenchida(texto):

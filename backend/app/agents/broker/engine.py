@@ -48,6 +48,7 @@ from app.agents.broker.guards import (
     motivos_escalados,
     aceitou_contacto,
     precisa_de_pessoa,
+    quer_comprar,
     quer_passar_para,
     tools_ja_usadas,
     normalizar_telefone,
@@ -290,11 +291,11 @@ def _data_de_hoje() -> str:
 
 def _montar_system_prompt(
     spec: dict, perfil: str, extra: str, canal: str,
-    escalados: list[str] = (), ja_usadas: list[str] = (), telefone: str | None = None,
+    escalados: list[str] = (), ja_usadas: list[str] = (), telefone: str | None = None, passagem: bool = False,
 ) -> str:
     system_prompt = spec["prompt"] + perfil + extra + f"\n\n{_data_de_hoje()}"
-    if settings.encaminhar_entre_agentes and canal in _CANAL_PASSAGEM and "passar_para" in spec["tools"]:
-        system_prompt += _INSTRUCAO_PASSAGEM
+    if settings.encaminhar_entre_agentes and canal in _CANAL_PASSAGEM and "passar_para" in spec["tools"] and not passagem:
+        system_prompt += _INSTRUCAO_POR_ASSISTENTE.get(spec["nome"][:2], _INSTRUCAO_PASSAGEM)
     if canal == "site":
         system_prompt += _INSTRUCAO_IDENTIDADE_SITE
     elif canal == "whatsapp":
@@ -455,7 +456,7 @@ async def _escalar_se_precisa(mensagem: str, agente: str, canal: str, tools_usad
     return await _escalar()
 
 
-_NOME_PARA_NOTA = {A1: "a Matilde, a assistente de compra e arrendamento", A2: "a Maria, a assistente de atendimento", A3: "a Inês, a assistente de recrutamento"}
+_NOME_PARA_NOTA = {A1: "a Matilde, a assistente de compra e arrendamento", A2: "a Maria, a assistente de atendimento", A3: "a Inês, a assistente de recrutamento", A4: "a Bárbara, a assistente de angariação"}
 _CANAL_PASSAGEM = ("whatsapp", "site")  # na voz a passagem fica fora desta fase
 
 
@@ -467,24 +468,48 @@ _INSTRUCAO_PASSAGEM = (
 )
 
 
+# F2: a Inês só passa quem diz que vende; a Bárbara só passa quem quer comprar e não vende (quem faz as duas coisas fica nela).
+_INSTRUCAO_A3 = (
+    "\n\nPASSAR A CONVERSA: se a pessoa deixa claro que quer VENDER ou ARRENDAR o seu imóvel (ou pedir uma avaliação) e não "
+    "trabalhar na agência, chama passar_para com destino 'vender_ou_avaliar' em vez de escalar_para_humano e sem responderes tu: a "
+    "assistente de angariação continua no mesmo chat. Na dúvida, pergunta."
+)
+_INSTRUCAO_A4 = (
+    "\n\nPASSAR A CONVERSA: se a pessoa quer apenas COMPRAR ou ARRENDAR um imóvel para si (e não está a falar do imóvel que tem para "
+    "vender), chama passar_para com destino 'comprar_arrendar' sem responderes tu: a assistente de compra continua no mesmo chat. "
+    "Se quer vender E comprar, continuas tu a angariação e, ao escalar, preenches 'tambem_procura_comprar' com o que disse (tipo, "
+    "zona, orçamento). Na dúvida, pergunta."
+)
+_INSTRUCAO_POR_ASSISTENTE = {"A3": _INSTRUCAO_A3, "A4": _INSTRUCAO_A4}
+
+
 def _nota_de_passagem(de: str, para: str) -> str:
     """Instrução ao assistente que recebe a conversa (pedido #63): mesmo chat, mesmo número, sem repetir o que já se sabe."""
     quem = _NOME_PARA_NOTA.get(de, "outra assistente")
     assunto = {A4: "vender ou arrendar o seu imóvel (angariação)", A3: "trabalhar na agência (recrutamento)"}.get(para, "comprar ou arrendar")
-    return (
+    nota = (
         f"\n\nEsta conversa começou com {quem} e passou para ti porque a pessoa quer {assunto}. Continuas no mesmo chat: "
         "responde já à última mensagem, apresenta-te pelo teu nome numa frase curta, e não repitas perguntas a que a pessoa já respondeu "
-        "no histórico. Não digas que 'passas a conversa' nem que vais falar com outra pessoa. Se a pessoa disse também que quer comprar, "
-        "regista-o nas notas (tipo de imóvel, zona e orçamento) e diz que a consultora trata das duas coisas."
+        "no histórico. Não digas que 'passas a conversa' nem que vais falar com outra pessoa."
     )
+    if para == A4:
+        nota += (
+            " Se a pessoa disse também que quer comprar, regista-o ao escalar (tambem_procura_comprar: tipo de imóvel, zona e "
+            "orçamento) e diz que a consultora trata das duas coisas."
+        )
+    return nota
 
 
 def _passagem_pela_rede(agente: str, canal: str, mensagem: str, tools_usadas: list[str]) -> str | None:
     """Rede em código da passagem: frase clara de venda/recrutamento e o modelo não chamou `passar_para`. Devolve o assistente de destino."""
-    if (not settings.encaminhar_entre_agentes or canal not in _CANAL_PASSAGEM or agente not in (A1, A2)
+    if (not settings.encaminhar_entre_agentes or canal not in _CANAL_PASSAGEM or agente not in (A1, A2, A3, A4)
             or "passar_para" in tools_usadas):
         return None
+    if agente == A4:  # F2: só quem quer comprar e não vende
+        return A1 if quer_comprar(mensagem) else None
     destino = quer_passar_para(mensagem)
+    if agente == A3:  # F2: a Inês só passa quem vende; «trabalhar» é dela
+        return A4 if destino == "vender_ou_avaliar" else None
     return DESTINOS_DA_PASSAGEM[destino] if destino else None
 
 
@@ -790,7 +815,7 @@ async def _responder_sem_lock(
     escalados, ja_usadas = await asyncio.gather(
         motivos_escalados(conversa_id), tools_ja_usadas(conversa_id),
     )
-    system_prompt = _montar_system_prompt(spec, perfil, extra, canal, escalados, ja_usadas, telefone)
+    system_prompt = _montar_system_prompt(spec, perfil, extra, canal, escalados, ja_usadas, telefone, passagem=bool(passagem_de))
     if passagem_de:
         system_prompt += _nota_de_passagem(passagem_de, agente)
     contexto = {
@@ -865,7 +890,7 @@ async def _responder_sem_lock(
                 "max_tokens": MAX_TOKENS.get(canal, 512),
                 "temperature": _TEMPERATURE,
                 "system": system_payload,
-                "tools": tools_para([n for n in spec["tools"] if n != "passar_para" or settings.encaminhar_entre_agentes], canal),
+                "tools": tools_para([n for n in spec["tools"] if n != "passar_para" or (settings.encaminhar_entre_agentes and not passagem_de)], canal),
                 "messages": claude_messages,
             }
             if tool_a_forcar and iteracao == 0:
