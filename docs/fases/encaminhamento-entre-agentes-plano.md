@@ -67,6 +67,11 @@ rejeitado pela API, por isso não se continua a mesma lista de mensagens.
 Sem isto a passagem dura **uma** mensagem: na seguinte o `agente_de_lead` devolve A1 outra vez (lead de compra aberta)
 e a Matilde retoma a conversa de angariação. Regra: `agente_de_lead` só força o assistente se a thread **não tem agente**
 ou tem A1/A2; se a thread já está na Bárbara ou na Inês (por passagem), respeita-se. Teste dedicado.
+**Implementado em duas vezes:** a 11/12 para A3/A4 (`152f0bc`) e a 12/12 para A1 também (`a40edc4`): um contacto de
+vendedor ou recrutamento da Meta (`agente_de_lead` = A4/A3) tirava a conversa à Matilde a cada mensagem, o que escondeu a
+passagem para a Inês no teste ao vivo. Agora, com o interruptor ligado, o dono da conversa (A1/A3/A4) ganha; thread nova ou
+expirada (48 h) segue a lead como antes. Risco aceite: candidata que responde só «Sim» ao template com conversa recente na
+Matilde fica nela até dizer o que quer (sem caso real).
 
 ### 5. Registo e avisos
 - **Tarefa e email** da Bárbara (`_escalar_para_humano`) com o bloco «Imóvel a angariar»; quando a Matilde já tinha
@@ -104,6 +109,16 @@ chamadas de voz em curso. Reversão: apagar o segredo; ou `git revert`. Sem migr
 Conversa de teste no 928: «quero vender a minha casa» → Bárbara responde pelo 928, chega tarefa/email com o bloco
 «Imóvel a angariar», a mensagem seguinte continua na Bárbara. «Quero trabalhar connosco» → Inês. Lead de compra de teste
 que diz que também vende → idem, sem fechar a lead de compra.
+
+## Estado (12/12/2026)
+**F1 em produção** desde 11/12 (`152f0bc`, `ENCAMINHAR_ENTRE_AGENTES=1`, v312) com o ponto 4 completado a 12/12 (`a40edc4`).
+Provada ao vivo no 928 com o número de teste: Matilde → Bárbara («Afinal também tenho uma casa para vender», passagem pelo
+modelo; a mensagem seguinte continuou na Bárbara; tarefa e email com o bloco «Imóvel a angariar»: tipo, zona e outra agência)
+e Matilde → Inês («quero trabalhar convosco», passagem pela rede em código, `origem: codigo`; a Inês apresentou-se sem repetir
+perguntas). Testes: 1 375 verdes. Tarefas de teste fechadas à mão. **Por ver com casos reais:** nudge da lead de compra depois de
+uma passagem; dedup da escalada quando a Matilde já escalou por outro motivo; Bárbara/Inês presas quando a pessoa muda de ideias
+(F2). **Aprendido:** o teste de uma passagem precisa de um número sem contacto de vendedor/recrutamento em `contactos`, senão o
+`agente_de_lead` esconde-a.
 
 ## Decisões
 Tomadas a 11/12/2026:
