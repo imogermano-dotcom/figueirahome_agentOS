@@ -1002,6 +1002,9 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
         # Informação nova depois de escalar (13/10: "só dá para a semana" ficou sem registo e a
         # candidata foi avisada de que o responsável "teria isso em conta"): acrescenta à tarefa e avisa.
         resumo_novo = (inputs.get("resumo") or "").strip()
+        compra = str(inputs.get("tambem_procura_comprar") or "").strip()
+        if compra and compra not in resumo_novo:  # F2 do #63: o aviso «também compra» não se perde na atualização
+            resumo_novo = f"{resumo_novo}\nTambém procura comprar: {compra}".strip()
         if motivo_pedido != motivo and resumo_novo:
             resumo_novo = f"({motivo_pedido}) {resumo_novo}"
         if await _run(_atualizar_escalada, contexto.get("conversa_id"), motivo, resumo_novo):

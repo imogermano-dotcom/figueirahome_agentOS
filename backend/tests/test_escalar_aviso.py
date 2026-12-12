@@ -185,6 +185,17 @@ def test_atualizacao_da_escalada_nao_repete_o_bloco(escalar, monkeypatch):
     assert "Imóvel a angariar" not in registo["avisos"][0][1]
 
 
+def test_atualizacao_leva_o_aviso_tambem_procura_comprar(escalar, monkeypatch):
+    """F2 do #63: a pessoa já tinha escalado a venda e agora diz que também compra: o aviso vai na atualização."""
+    chamar, registo = escalar
+    vistos = {}
+    monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda *a: True)
+    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo: vistos.update(resumo=resumo) or True)
+    chamar(SEM, resumo="Quer também comprar", tambem_procura_comprar="T3 até 250 000 €")
+    assert vistos["resumo"] == "Quer também comprar\nTambém procura comprar: T3 até 250 000 €"
+    assert "Também procura comprar: T3 até 250 000 €" in registo["avisos"][0][1]
+
+
 def test_voz_segunda_escalada_com_outro_motivo_atualiza_a_tarefa_em_vez_de_criar_outra(escalar, monkeypatch):
     """Chamada de 04/12: «contacto solicitado» (modelo) + «pedido de contacto da consultora» (rede) + «procura de moradia» = 3 tarefas."""
     chamar, registo = escalar
