@@ -624,7 +624,7 @@ def promover_lead_do_cliente(cliente: dict | None, agente: str | None = None) ->
 # expira às 48h (`conversation._CONVERSATION_TTL_HOURS`) e a partir daí a
 # resposta ("Sim", "Olá") deixa de ter routing colado e cai no A2. Esta janela
 # cobre esse intervalo sem forçar o A1 para sempre a quem já foi trabalhado.
-_JANELA_LEAD_DIAS = 30
+_JANELA_LEAD_DIAS = 60  # 30 até 12/12: a lead em `pausa` pediu contacto daí a 60 dias (lead-pausa-resumo.md)
 #
 # `sem_resposta` conta como aberta: é o estado que o follow-up das 48h escreve, e
 # quer dizer "desistimos de insistir", não "não falar com esta pessoa". Quem
