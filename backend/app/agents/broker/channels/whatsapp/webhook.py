@@ -240,7 +240,9 @@ async def _handle_message(
         if agente and settings.encaminhar_entre_agentes:
             # Pedido #63: uma conversa passada à Bárbara ou à Inês não volta à Matilde só porque a pessoa tem lead de compra aberta.
             _, _, atual = await load_conversation("whatsapp", from_number)
-            if atual in ("a3_recrutamento", "a4_angariador"):
+            # Vale também para a Matilde: um contacto de vendedor/recrutamento da Meta não a tira de uma conversa que já é dela
+            # (a passagem, se for caso disso, é do `passar_para`).
+            if atual in ("a1_vendedor", "a3_recrutamento", "a4_angariador") and atual != agente:
                 agente = None  # o router é sticky e mantém quem já tem a conversa
         response = await responder(
             canal="whatsapp", participante=from_number, mensagem=text, agente=agente, telefone=telefone_lead

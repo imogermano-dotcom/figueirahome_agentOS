@@ -263,6 +263,18 @@ def test_webhook_respeita_a_passagem(monkeypatch):
         visto["atual"] = atual
         asyncio.run(webhook._handle_message("351912345678", "m1", "olá", "pn"))
         assert visto["agente"] == esperado, atual
+    # contacto de vendedor/recrutamento da Meta (`agente_de_lead` = A4/A3) não tira a conversa à Matilde
+    for dono in (A4, A3):
+        async def _contacto(tel, dono=dono):
+            return dono
+        monkeypatch.setattr(webhook, "agente_de_lead", _contacto)
+        visto["atual"] = A1
+        asyncio.run(webhook._handle_message("351912345678", "m3", "olá", "pn"))
+        assert visto["agente"] is None, dono
+        visto["atual"] = None  # thread nova/expirada: a lead decide como antes
+        asyncio.run(webhook._handle_message("351912345678", "m4", "olá", "pn"))
+        assert visto["agente"] == dono, dono
+    monkeypatch.setattr(webhook, "agente_de_lead", _lead_agente)
     monkeypatch.setattr(settings, "encaminhar_entre_agentes", False)
     visto["atual"] = A4
     asyncio.run(webhook._handle_message("351912345678", "m2", "olá", "pn"))
