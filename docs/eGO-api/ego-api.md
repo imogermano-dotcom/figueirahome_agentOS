@@ -18,7 +18,7 @@ cliente. Estado em 2026-10-22; as secções mais antigas não foram retestadas.
   no chat nem em ficheiros versionados.
 - Cada agência tem o seu `applicationId`. Usar só o da agência do cliente em
   causa; o login pode listar outras agências a que o utilizador tem acesso.
-- Primeiro só leituras (`Get*`, `List*`). Escritas só com ordem do João.
+- Primeiro só leituras (`Get*`, `List*`). Escritas só com ordem expressa do dono do projeto.
 
 ## Login (dois passos)
 

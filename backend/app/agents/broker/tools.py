@@ -1182,12 +1182,15 @@ def _tarefa_ja_registada(conversa_id: str | None, tipo: str, coluna: str, valor:
     `coluna`/`valor` (imovel_ref para visita, motivo para escalar) evitam
     bloquear um pedido genuinamente diferente na mesma conversa — só o
     mesmo pedido, repetido, é que não conta outra vez.
+
+    Só conta a tarefa PENDENTE: se alguém já a fechou, foi tratada e um pedido novo do mesmo motivo
+    na mesma conversa (48 h) tem de gerar outra, em vez de ficar «já registado» sem aviso (12/12).
     """
     if not conversa_id:
         return False
     q = (
         get_supabase().table("agente_tarefas").select("id")
-        .eq("conversa_id", conversa_id).eq("tipo", tipo)
+        .eq("conversa_id", conversa_id).eq("tipo", tipo).eq("estado", "pendente")
     )
     if valor:
         q = q.eq(coluna, valor)

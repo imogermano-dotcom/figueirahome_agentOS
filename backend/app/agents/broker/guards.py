@@ -669,7 +669,8 @@ def campos_mql_da_ficha(ficha: dict | None) -> dict:
 
 
 async def motivos_escalados(conversa_id: str | None) -> list[str]:
-    """Motivos já escalados a um humano nesta conversa (`agente_tarefas` tipo `escalar`),
+    """Motivos já escalados a um humano nesta conversa (`agente_tarefas` tipo `escalar`, só as PENDENTES: uma tarefa
+    fechada já foi tratada e uma escalada nova não deve ser dada como feita, 12/12),
     distintos e ORDENADOS (texto estável: a nota que daqui sai vai no system prompt e uma
     ordem instável partia a cache). Falha aberta: sem saber, devolve [] e o turno corre
     como antes — ao contrário do nudge, o erro aqui não envia nada a ninguém."""
@@ -679,7 +680,7 @@ async def motivos_escalados(conversa_id: str | None) -> list[str]:
     def _fetch():
         return (
             get_supabase().table("agente_tarefas").select("motivo")
-            .eq("conversa_id", conversa_id).eq("tipo", "escalar").execute()
+            .eq("conversa_id", conversa_id).eq("tipo", "escalar").eq("estado", "pendente").execute()
         )
 
     try:

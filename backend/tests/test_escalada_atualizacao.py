@@ -102,13 +102,14 @@ def test_sem_resumo_nao_altera(mundo, resumo):
     assert tarefa["descricao"] == antes and avisos == []
 
 
-def test_tarefa_concluida_nao_e_reaberta(mundo):
-    tarefa, _, avisos, escalar = mundo
+def test_tarefa_concluida_nao_e_reaberta_e_a_escalada_nova_cria_outra(mundo):
+    """12/12: antes, uma tarefa fechada engolia a escalada nova («já está registado», sem tarefa nem email)."""
+    tarefa, linhas, avisos, escalar = mundo
     tarefa["estado"] = "concluida"
     antes = tarefa["descricao"]
-    resposta = escalar("Informação nova qualquer.")
-    assert tarefa["descricao"] == antes and avisos == []
-    assert "já está registado" in resposta.lower()
+    escalar("Informação nova qualquer.")
+    assert tarefa["descricao"] == antes and tarefa["estado"] == "concluida", "a fechada não é reaberta nem alterada"
+    assert len(linhas) == 2 and linhas[1]["estado"] == "pendente" and avisos, "nasce uma tarefa nova e o aviso"
 
 
 def test_descricao_cheia_nao_acrescenta(mundo):
