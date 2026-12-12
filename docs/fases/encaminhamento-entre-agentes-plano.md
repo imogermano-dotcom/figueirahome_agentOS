@@ -126,6 +126,6 @@ Tomadas a 11/12/2026:
 2. **Modelo + rede em código.**
 3. **A Matilde pode passar mesmo com lead da Meta aberta** (sem limite de mensagens quando o sinal é claro).
 
-Por confirmar:
-4. Vendedor que compra: dois registos (lead de compra + angariação) ou só aviso «também compra»? (Miguel; só afeta a F2)
-5. A4 → A1 na F2, e sem lead nova no eGO por essa via?
+Tomadas a 12/12/2026 (a confirmar com o Miguel quando responder no #63):
+4. **Vendedor que também compra: só aviso.** A angariação mantém-se; o email e a tarefa da Bárbara levam «Também procura comprar: …». Sem lead de compra nova nem escrita em `contactos`.
+5. **A4 → A1 sem lead nova no eGO por esta via** (só o que o fluxo de interesse real já faz).
