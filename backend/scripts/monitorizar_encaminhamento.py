@@ -26,12 +26,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.agents.broker.guards import quer_comprar, quer_passar_para  # noqa: E402
 from app.agents.broker.router import A1, A2, A3, A4, route  # noqa: E402
 from app.db.supabase_client import get_supabase  # noqa: E402
 
 _PAGINA = 1000  # limite por omissão do PostgREST
 _A4_DESDE = "2026-09-13"  # Bárbara em produção
 _A3_DESDE = "2026-09-20"  # Inês em produção
+_PASSAGEM_DESDE = "2026-12-11"  # `passar_para` (pedido #63, F1) em produção
 _NOME = {A1: "A1 Matilde", A2: "A2 Maria", A3: "A3 Inês", A4: "A4 Bárbara", None: "(sem agente)"}
 
 # O dono do imóvel: possessivo ou "para vender/arrendar" na mesma frase. "À venda"
@@ -97,6 +99,36 @@ def _ja_existia(tipo: str, criado_em: str) -> bool:
 def _por_resolver(tipo: str, texto: str) -> bool:
     """O router de hoje, com esta mensagem, continuaria a não a mandar para o destino certo."""
     return route(texto, None) != _destino_certo(tipo)
+
+
+def resumir_passagens(interacoes: list[dict]) -> dict:
+    """Passagens do #63 (`passar_para` em `tools_detalhe`) por origem (modelo|código) e rota, e conversas com 2+ (retorno).
+
+    `interacoes`: linhas de `agente_interacoes` (`conversa_id`, `agente`, `tools_detalhe`). Só o destino (enum) é lido: o motivo
+    em texto livre nunca é gravado."""
+    rotas: Counter = Counter()
+    por_conversa: Counter = Counter()
+    for i in interacoes:
+        for d in i.get("tools_detalhe") or []:
+            if d.get("nome") != "passar_para":
+                continue
+            rotas[(i.get("agente"), d.get("destino"), d.get("origem") or "modelo")] += 1
+            por_conversa[i.get("conversa_id")] += 1
+    return {"rotas": rotas, "total": sum(rotas.values()), "retornos": sorted(c for c, n in por_conversa.items() if n > 1)}
+
+
+def sem_passagem(agente: str | None, mensagens: list[str]) -> str | None:
+    """Rota que a rede em código passaria nesta conversa (`A1>A4`...), se alguma mensagem a apanha; senão None.
+
+    Conversas que ficaram no assistente de origem apesar de a pessoa o ter dito com uma frase clara."""
+    for m in mensagens:
+        if agente in (A1, A2) and (d := quer_passar_para(m)):
+            return f"{agente[:2]}>{A4[:2] if d == 'vender_ou_avaliar' else A3[:2]}"
+        if agente == A3 and quer_passar_para(m) == "vender_ou_avaliar":
+            return "a3>a4"
+        if agente == A4 and quer_comprar(m):
+            return "a4>a1"
+    return None
 
 
 def _linha(conversa: dict, tipo: str, indice: int, texto: str, mostrar_texto: bool) -> str:
@@ -173,6 +205,25 @@ def main() -> None:
     for c, i, texto in ja_corrigidos:
         print(f"  {c['id'][:8]} {c['canal']:8} {str(c['criado_em'])[:10]} msg {i + 1} → {_NOME.get(route(texto, A2))}"
               + (f"\n      {texto[:90]!r}" if args.texto else ""))
+
+    # 4. Passagens do #63 (desde que `ENCAMINHAR_ENTRE_AGENTES` está ligado) e quem ficou sem passar
+    desde_p = max(desde, _PASSAGEM_DESDE)
+    interacoes = _pagina(sb.table("agente_interacoes").select("conversa_id,agente,tools_detalhe").gte("criado_em", desde_p))
+    r = resumir_passagens(interacoes)
+    print(f"\n[4] Passagens entre assistentes desde {desde_p[:10]}: {r['total']}")
+    for (de, para, origem), n in sorted(r["rotas"].items(), key=lambda x: -x[1]):
+        print(f"  {_NOME.get(de)} → {para} ({origem}): {n}")
+    print(f"    conversas com 2+ passagens (a pessoa voltou atrás?): {len(r['retornos'])}" + "".join(f" {c[:8]}" for c in r["retornos"]))
+    por_passar = []
+    for c in conversas:
+        if str(c["criado_em"])[:10] < desde_p[:10] or c["id"] in {i["conversa_id"] for i in interacoes if i.get("tools_detalhe") and any(d.get("nome") == "passar_para" for d in i["tools_detalhe"])}:
+            continue
+        rota = sem_passagem(c.get("agente"), _mensagens_do_utilizador(c))
+        if rota:
+            por_passar.append((c, rota))
+    print(f"[5] Ficaram no assistente de origem com uma frase clara de passagem (a rede devia tê-las apanhado): {len(por_passar)}")
+    for c, rota in por_passar:
+        print(f"  {c['id'][:8]} {c['canal']:8} {str(c['criado_em'])[:10]} {_NOME.get(c.get('agente')):12} rota {rota}")
 
     total = pendentes_a1 + pendentes_a2
     print(f"\nPOR RESOLVER (o router de hoje continuaria a falhar): {total}  ([1]: {pendentes_a1}, [2]: {pendentes_a2})")

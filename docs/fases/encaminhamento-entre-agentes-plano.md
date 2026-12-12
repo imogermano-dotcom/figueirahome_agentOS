@@ -128,7 +128,10 @@ uma escalada já existente também (`005b6ea`). Sem lead nova no eGO por esta vi
 (uma passagem por turno). Ensaio com o modelo real: 24/24 (passa/não passa). Provada ao vivo: Bárbara → Matilde (pesquisa no mesmo
 turno). **Não provada ao vivo:** a linha «Também procura comprar» numa escalada real (o teste caiu no dedup e, depois de escalar, o
 modelo não repete a tool: ponto aberto, só com caso real). **Aprendido:** o dedup da escalada (`_tarefa_ja_registada`) compara só
-conversa e motivo, em qualquer estado: uma tarefa fechada à mão engole uma escalada nova com o mesmo motivo. **F3 (medir) por fazer.**
+conversa e motivo, em qualquer estado: uma tarefa fechada à mão engole uma escalada nova com o mesmo motivo.
+**F3 (medir) feita a 12/12:** `scripts/monitorizar_encaminhamento.py` ganhou [4] passagens por rota e origem (modelo|código) com as
+conversas de 2+ passagens, e [5] conversas que ficaram no assistente de origem apesar de uma frase clara (`resumir_passagens`,
+`sem_passagem`, testadas). Primeira leitura: 3 passagens, todas de teste, [5] a 0. **A ver com tráfego real.**
 
 ## Decisões
 Tomadas a 11/12/2026:
