@@ -3,9 +3,9 @@
 Conhecimento geral da API, válido para qualquer cliente com eGO. Dados de cada
 agência (ids, contagens, contactos) ficam no `README.md` do cliente, nunca aqui.
 
-Fonte: testes só de leitura, mais duas escritas de teste, feitos a 2026-10-14 na
-agência de outro cliente. Estado em 2026-10-16:
-não retestado.
+Fonte: testes de leitura e escritas de teste (entidades, leads, oportunidades,
+permissões e eliminações), feitos de 2026-10-14 a 2026-10-22 na agência de outro
+cliente. Estado em 2026-10-22; as secções mais antigas não foram retestadas.
 
 - Especificação (OpenAPI, 806 operações): `references/ego/api-1.json`
 - Base URL: `https://api.egocrm.com`
@@ -66,7 +66,107 @@ que recebe a entidade inteira.
   5. Confirmar que continua em `ListEntityByApplication`.
 - **Efeito residual:** o PUT pôs `securityGroupId` a 0 numa entidade que tinha 6906;
   `securityGroupIds` manteve-se. Sem impacto visível confirmado.
-- `Insert*` e `Delete*` não foram testados.
+- **`InsertEntity` funciona** (2026-10-19): corpo com `firstName` e `applicationId`;
+  enviar `roles` logo na criação (por exemplo `[{"id": 19}]`) e `personalContacts`
+  com `personalContactPlaceId`. Devolve o id da nova entidade.
+- **`InsertLead`** (`POST /lead/Lead/InsertLead?securityUserId=...&applicationId=...`;
+  sem `securityUserId` dá 400): deu 401 enquanto o utilizador não tinha a permissão
+  **`internetlead/insert`** (id 483), mesmo com `lead/insert` ligado e depois de
+  receber grupo e estado de utilizador avançado. Passou a funcionar (devolve só o
+  id da lead, número) depois de essa permissão ser ligada ao utilizador e de um
+  login novo (2026-10-20). Era a única diferença de leads entre o
+  super-utilizador (que a tinha) e os restantes utilizadores da agência.
+  Lição: **`lead/insert` não basta na API; confirmar `internetlead/insert`** com
+  `ListSecurityFeatures`.
+- **Criar uma lead visível** (confirmado na interface a 2026-10-21):
+  - Enviar a **atribuição**: `assignToSecurityUserId` e a lista
+    `assignToSecurityUserIDList` (por exemplo o próprio utilizador). Uma lead sem
+    colaborador atribuído é criada (`GetLead` devolve-a) mas **não aparece em
+    `ListLeadByPage` nem na aplicação**.
+  - No pedido o tipo chama-se **`typeId`** (não `leadTypeId`, que é ignorado) e o
+    tipo mestre `masterLeadTypeId`. Usados: `typeId` 7 (Pedido de Contacto) e
+    `masterLeadTypeId` 2 (Venda). Ao ler o registo o campo é `leadTypeId` e o
+    tipo mestre vem em `masterTypeId`: os nomes de leitura e de escrita diferem.
+  - O `securityUserId` da query não fica gravado como criador (vem 0). Mas, sem
+    `assignToSecurityUserId`, é a ele que a lead fica atribuída: **nunca o deixar como
+    único campo de pessoa** (a lead de teste foi para o utilizador errado).
+  - **`UpdateLead` funciona (2026-10-22), com condições.** O teste de 2026-10-20
+    (200 com `0`, nada alterado) falhou por causa do corpo, não do pedido:
+    - É um `PUT` que **substitui a lead**: tem de levar o corpo **completo**. Um corpo só
+      com o `id` apagou título, email e telefone; um corpo com título ou contactos
+      vazios responde `0` e não altera nada.
+    - Os nomes de leitura e de escrita diferem (`obs` / `observation`, `leadTypeId` /
+      `typeId`, `masterTypeId` / `masterLeadTypeId`): montar o corpo a partir do
+      `GetLead`, convertendo os campos.
+    - Boa prática: ler antes, alterar só o que se quer, escrever, **ler outra vez**
+      e confirmar que mais nada mudou. A reatribuição foi testada assim.
+    - Mesmo assim, **ler bem o pedido antes de criar**: um nome ou título mal escrito
+      só se corrige com este cuidado.
+  - Cada lead de teste fica na base do cliente (as visíveis aparecem na aplicação
+    e podem gerar avisos). Antes de criar várias, combinar com o cliente e manter
+    uma lista dos ids criados.
+  - O utilizador que cria pode receber leads reais por distribuição automática
+    (`allowAssignLeads`); avisar o cliente.
+  - Para reduzir impacto nas estatísticas, as leads de teste usaram `originId` 11
+    («Outros») e não Internet/Meta.
+- **Ligar uma permissão** (alteração de segurança, só com ordem expressa do dono da
+  conta): `POST /organization/SecurityUser/InsertSecurityUserPermissions?securityUserId=...&securityFeatureId=...&securityAccessFlag=true&applicationId=...`
+  (sem corpo; responde `true`). O id da funcionalidade vem de `ListSecurityFeatures`
+  (`securityFeatureID`). O Claude não executa estas alterações; o utilizador corre o
+  comando no seu terminal. Passa a valer num token novo. O utilizador da integração
+  conseguiu ligar a sua própria `internetlead/insert` por esta via, tendo
+  `employee/manageAccess` e `employee/edit`. Não usar `DeleteAllSecurityUserPermissions`.
+- **`InsertOpportunity` funciona** (2026-10-20), com `?securityUserId=...&applicationId=...`.
+  Com o corpo mínimo (listas obrigatórias vazias, título, nome, email, telefone,
+  `originId`, `leadStage`) deu 400 sem detalhe; foi aceite depois de acrescentar
+  `leadTypeId` e `masterLeadTypeId`. A resposta é um JSON
+  `{"id": ..., "reference": ...}`, não um número. Ao ler o registo, os campos de
+  tipo apareceram vazios: o `leadTypeId` enviado foi ignorado (o nome certo no
+  pedido é `typeId`, ver `InsertLead`). Não foi testado de novo com `typeId`
+  nem com atribuição, por isso a visibilidade da oportunidade de teste na
+  interface está por confirmar.
+- **Promover uma lead** (`POST /lead/Lead/UpgradeLeadToOpportunity`, sem corpo; testado
+  em 2026-10-20) é o caminho normal do eGO:
+  - Parâmetros na query: `leadId`, `upgradeUserId`, `applicationId` e **`reference` e
+    `observations`, obrigatórios** (a especificação não o diz; sem eles dá 400 e não
+    altera nada). Responde 200 `true`.
+  - A oportunidade fica com o **mesmo id** da lead, que sai de `ListLeadByPage` e
+    entra em `ListOpportunityByPage`. Mantém fase, tipo, tipo mestre, atribuição e título.
+  - **O `reference` enviado substituiu o campo `name`** (o nome ficou igual ao
+    valor do `reference` e o `reference` do registo ficou vazio). Para não perder o
+    nome, enviar o próprio nome da lead como `reference`. Não confirmado se é regra.
+  - A lead deixa de existir como lead e não se sabe se a promoção se desfaz.
+- **Contagens que mudam sem intervenção:** a lista de oportunidades pode perder
+  registos entre leituras (uma oportunidade de teste deixou de aparecer em
+  `ListOpportunityByPage` mas continuava legível com `GetOpportunity`). Antes de
+  tirar conclusões de uma diferença de contagem, comparar ids e não só totais.
+- **Apagar** (testado em 2026-10-21):
+  - **Lead:** apagar é **permanente**. `DELETE /lead/Lead/DeleteLead?leadId=...&leadDeleteReasonId=...&securityUserId=...&applicationId=...`
+    respondeu 200 e `GetLead` passou a dar 404; funcionou até numa lead invisível
+    que o `UpdateLead` não encontrava. Apagar na aplicação tem o mesmo efeito.
+    Motivos em `GET /lead/LeadMetadata/ListLeadDeleteReason?applicationId=...`
+    (por exemplo 4 «Testes internos»; variam por agência).
+  - **Oportunidade:** apagar na aplicação é **lógico**: o registo continua legível
+    com `GetOpportunity`, com `fieldStatusId` 1 (os activos têm 0), e sai de
+    `ListOpportunityByPage`. Não testado o `Delete*` da API para oportunidades.
+  - `SetLeadNoInterest` faz eliminação lógica de uma lead; não foi testado.
+  - O Claude não executa eliminações permanentes: o utilizador corre o comando
+    no terminal (ver «Ligar uma permissão» para o formato PowerShell).
+  - `DeleteEntity` e `Delete*` de entidades não foram testados.
+- **Ver as configurações dos utilizadores da agência** (só leitura):
+  `GET /authentication/Authentication/ListEmployees?applicationId=...` dá os ids;
+  `GetEmployee?securityUserId=...&applicationId=...` dá a configuração (super e
+  utilizador avançado, grupo, `functionalityConfiguration`, notificações de leads).
+  **A ficha traz dados pessoais (NIF, IBAN, morada): ler só os campos de
+  configuração.** `GET /authentication/Authentication/ListSecurityFeaturesShares?securityUserId=...&applicationId=...`
+  dá as permissões efectivas de outro utilizador, para comparar. Há utilizadores de
+  sistema (Support, Zapier) que não são pessoas. O significado de
+  `functionalityConfiguration` (0, 1, 3) não está confirmado.
+- **Permissões vão no token:** depois de o cliente alterar permissões, fazer novo
+  login (`Login` e `LoginToApplication`) antes de testar. Mudam também o que as
+  listagens devolvem: `ListEntityByApplication` passou de 4266 para 9539 entidades
+  depois de o utilizador receber grupo e estado de utilizador avançado. Comparar
+  contagens entre tokens só com a mesma permissão.
 
 ## Tabelas de referência (globais, `applicationId` 0)
 
