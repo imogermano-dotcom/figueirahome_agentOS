@@ -120,6 +120,16 @@ uma passagem; dedup da escalada quando a Matilde já escalou por outro motivo; B
 (F2). **Aprendido:** o teste de uma passagem precisa de um número sem contacto de vendedor/recrutamento em `contactos`, senão o
 `agente_de_lead` esconde-a.
 
+**F2 em produção** a 12/12 (`e63645d`, `005b6ea`). A Bárbara passa à Matilde quem só quer comprar ou arrendar (`passar_para`
+`comprar_arrendar`, mais a rede `guards.quer_comprar`, que não dispara se a mensagem fala em vender); a Inês passa à Bárbara quem
+diz que vende (a Inês continua a ficar com quem quer trabalhar). Quem vende **e** compra fica na Bárbara, que ao escalar preenche
+`tambem_procura_comprar`: o bloco «Imóvel a angariar» do email e da tarefa leva «Também procura comprar: …», e a atualização de
+uma escalada já existente também (`005b6ea`). Sem lead nova no eGO por esta via. O destino não tem a tool nem a instrução de passagem
+(uma passagem por turno). Ensaio com o modelo real: 24/24 (passa/não passa). Provada ao vivo: Bárbara → Matilde (pesquisa no mesmo
+turno). **Não provada ao vivo:** a linha «Também procura comprar» numa escalada real (o teste caiu no dedup e, depois de escalar, o
+modelo não repete a tool: ponto aberto, só com caso real). **Aprendido:** o dedup da escalada (`_tarefa_ja_registada`) compara só
+conversa e motivo, em qualquer estado: uma tarefa fechada à mão engole uma escalada nova com o mesmo motivo. **F3 (medir) por fazer.**
+
 ## Decisões
 Tomadas a 11/12/2026:
 1. **Mesmo número:** a passagem é interna, a Bárbara responde pelo 928.
