@@ -197,8 +197,9 @@ def _gemeos_por_telefone(supabase, limpos: list[dict], completar: bool) -> dict:
     """Pedido #27 (25/11): antes de criar uma linha com `ego_link` novo, ver se a pessoa já existe sem identificação do eGO
     (pipeline, site) com o mesmo telefone noutro formato. Uma só candidata e nome compatível: completa-a (`ego_link`,
     `ego_person_id`) para o upsert a atualizar em vez de criar outra. Várias ou nome sem relação: cria como hoje e conta.
-    Com `completar=False` só conta. Nunca levanta e nunca devolve nomes. Candidata de assistente (`agente`) não se completa.
+    Com `completar=False` só conta. Nunca levanta e nunca devolve nomes.
     Desde 11/12 (#27, etapa de 11/12) a da Meta, do site e do FSBO completa-se: 64 dos 81 repetidos desde 02/12 vinham daí;
+    desde 14/12 também a que já tem `agente` (a lead da Meta com quem a assistente falou: 88 repetidos desde 25/11);
     o upsert não lhe toca no nome, `criado_em` nem contactos preenchidos (`_protegidos`).
     `ids_completados` (só uuids) é a reversão: `ego_link` e `ego_person_id` a NULL nessa linha.
     ponytail: `ilike %9 dígitos%` não apanha números guardados com espaços (0 nos duplicados medidos a 26/11)."""
@@ -227,7 +228,7 @@ def _gemeos_por_telefone(supabase, limpos: list[dict], completar: bool) -> dict:
             if not candidatas:
                 continue
             unica = next(iter(candidatas.values()))
-            if len(candidatas) == 1 and _mesmo_nome(x.get("nome"), unica.get("nome")) and not unica.get("agente"):
+            if len(candidatas) == 1 and _mesmo_nome(x.get("nome"), unica.get("nome")):
                 if not completar:
                     r["completaria_por_telefone"] += 1
                     continue
@@ -547,10 +548,10 @@ def demo() -> None:
     assert r == {"completados_por_telefone": 1, "completaria_por_telefone": 0, "duplicados_por_resolver": 2, "erros_procura": 0,
                  "ids_completados": ["a"], "ids_completados_omitidos": 0}, r
     assert bd.atualizacoes == [("a", {"ego_link": "L1", "ego_person_id": 1})], bd.atualizacoes
-    # candidata de um assistente: não se completa, conta como duplicado; a da Meta completa-se desde 11/12 (#27)
+    # candidata de um assistente: completa-se desde 14/12 (#27); a da Meta desde 11/12
     bd = _Gem([{"id": "m", "nome": "Ana Maria Silva", "telefone": "912345678", "telemovel": None, "ego_link": None, "ego_person_id": None, "agente": "a1_vendedor"}])
     r = _gemeos_por_telefone(bd, novos[:1], completar=True)
-    assert r["duplicados_por_resolver"] == 1 and r["completados_por_telefone"] == 0 and bd.atualizacoes == [] and r["ids_completados"] == [], r
+    assert r["completados_por_telefone"] == 1 and bd.atualizacoes == [("m", {"ego_link": "L1", "ego_person_id": 1})] and r["ids_completados"] == ["m"], r
     bd = _Gem([{"id": "m", "nome": "Ana", "telefone": "912345678", "telemovel": None, "ego_link": None, "ego_person_id": None, "meta_lead_id": "123"}])
     r = _gemeos_por_telefone(bd, novos[:1], completar=True)
     assert r["completados_por_telefone"] == 1 and bd.atualizacoes == [("m", {"ego_link": "L1", "ego_person_id": 1})], r
