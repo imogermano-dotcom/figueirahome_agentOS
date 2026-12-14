@@ -57,8 +57,8 @@ Interruptor **`LEAD_WHATSAPP_IMOVEL`**: vazio = nada; `seco` = só regista o que
 
 ## Passos prévios (só leitura)
 
-- `ListLeadSubOrigin` (e a origem Internet): o id de «Whatsapp Business 4002» e o da origem. Hoje o código usa origem 11 / sub-origem «Facebook campanha» (`_ORIGEM_OUTROS`, `_SUBORIGEM_FACEBOOK_CAMPANHA`).
-- Ver se o `InsertLead` aceita lead sem email. Os números do WhatsApp normalmente não o têm e a Web API (`PUT /v1/Lead`) exigia `EML`. Se o exigir, a lead não se cria e o email diz «criar à mão»; decide-se com o Miguel o que pôr.
+- **Feito a 14/12 (`ListLeadOrigin`, `ListLeadSubOrigin`, GET):** «4002» é o **id** da sub-origem, não parte do nome: id **4002** = «Whatsapp Business», com origem **1** = «Internet». Constantes novas: origem 1, sub-origem 4002 (hoje o código usa origem 11 / sub-origem 34798477 «Facebook campanha»: `_ORIGEM_OUTROS`, `_SUBORIGEM_FACEBOOK_CAMPANHA`). Existem outras com «whatsapp» no nome que **não** são esta: 565 «eGO Whatsapp» (Internet) e 34813158 «whatsApp» (origem 11 «Outros»). O Miguel deve confirmar que quer a 4002.
+- **Por ver:** se o `InsertLead` aceita lead sem email. No schema `email` é opcional (`null` ou texto), mas a Web API (`PUT /v1/Lead`) exigia `EML`, e o schema não prova o que o servidor aceita. Os números do WhatsApp normalmente não têm email. Só se prova com uma lead real (escrita no eGO, com ordem expressa), no passo `seco`→ligado. Se o exigir, a lead não se cria e o email diz «criar à mão»; decide-se com o Miguel o que pôr.
 
 ## Riscos
 
