@@ -231,9 +231,9 @@ def test_texto_normal_nao_gasta_2_tentativa(monkeypatch):
 
 def test_tres_tentativas_vazias_continuam_vazias(monkeypatch):
     chamadas = []
-    monkeypatch.setattr(stt, "_client", _cliente_sequencia(["", "", ""], chamadas))
+    monkeypatch.setattr(stt, "_client", _cliente_sequencia(["", "", "", "", ""], chamadas))
     monkeypatch.setattr(settings, "stt_comparar", "")
-    assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "" and len(chamadas) == 3
+    assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "" and len(chamadas) == 5
 
 
 def test_comparacao_desligada_so_chama_o_modelo_principal(monkeypatch):
@@ -340,3 +340,26 @@ def test_3_tentativa_com_1_s_de_margem_quando_as_duas_primeiras_vem_vazias(monke
     monkeypatch.setattr(settings, "stt_comparar", "")
     assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "Obrigado."
     assert [c["taxa"] for c in chamadas] == [8000, 16000, 16000] and not chamadas[2]["prompt"]
+
+
+def test_fallback_aceita_resposta_curta_da_lista_fechada():
+    assert stt._escolher_fallback(["Sim.", "Fim."]) == "Sim."
+    assert stt._escolher_fallback(["Hum.", "Não, não."]) == "Não, não."
+
+
+def test_fallback_recusa_alucinacoes_e_texto_fora_da_lista():
+    """15/12: «Hum.», «Fim.», «Bom dia.», «Em que posso ajudar?» saíram dos modelos de reserva."""
+    for par in (["Hum.", "Fim."], ["Bom dia.", "Legendas PEDRO ESTEVES"], ["Em que posso ajudar?", ""]):
+        assert stt._escolher_fallback(par) == "", par
+
+
+def test_fallback_aceita_frase_longa_so_se_os_dois_modelos_concordam():
+    assert stt._escolher_fallback(["É uma moradia.", "é uma moradia"]) == "É uma moradia."
+    assert stt._escolher_fallback(["É uma moradia.", "Olá, imóvelogia?"]) == ""
+
+
+def test_transcribe_usa_o_fallback_quando_as_3_tentativas_vem_vazias(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(stt, "_client", _cliente_sequencia(["", "", "", "Sim.", "Fim."], chamadas))
+    monkeypatch.setattr(settings, "stt_comparar", "")
+    assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "Sim." and len(chamadas) == 5

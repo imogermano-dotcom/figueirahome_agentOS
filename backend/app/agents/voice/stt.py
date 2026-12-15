@@ -135,6 +135,38 @@ async def _comparar(modelos: list[str], wav_bytes: bytes, principal: str, texto:
     logger.info("STT comparar | %s", " | ".join(partes))
 
 
+_FALLBACK_MODELOS = ("gpt-4o-mini-transcribe", "whisper-1")
+_RESPOSTAS_CURTAS = {"sim", "não", "nao", "ok", "okay", "certo", "claro", "pode", "obrigado", "obrigada", "exato",
+                     "correto", "pois", "isso", "talvez"}
+
+
+def _normalizar_texto(t: str) -> str:
+    return " ".join("".join(c if c.isalnum() or c.isspace() else " " for c in t.lower()).split())
+
+
+def _escolher_fallback(candidatos: list[str]) -> str:
+    """Só aceita o que os modelos de reserva acertam de forma fiável: uma resposta curta de lista fechada, ou o mesmo
+    texto em dois modelos. «Hum.», «Fim.» e «Bom dia.» (alucinações vistas a 15/12) ficam de fora."""
+    limpos = [(c, _normalizar_texto(c)) for c in candidatos if c and not e_alucinacao(c)]
+    for original, n in limpos:
+        palavras = n.split()
+        if 0 < len(palavras) <= 3 and all(p in _RESPOSTAS_CURTAS for p in palavras):
+            return original
+    normalizados = [n for _, n in limpos if n]
+    for original, n in limpos:
+        if n and normalizados.count(n) >= 2:
+            return original
+    return ""
+
+
+async def _fallback_curto(wav_bytes: bytes) -> str:
+    resultados = await asyncio.gather(*(_pedir(m, wav_bytes) for m in _FALLBACK_MODELOS), return_exceptions=True)
+    candidatos = [r if isinstance(r, str) else "" for r in resultados]
+    escolhido = _escolher_fallback(candidatos)
+    logger.info("STT fallback | %s -> %r", " | ".join(f"{m}: {c!r}" for m, c in zip(_FALLBACK_MODELOS, candidatos)), escolhido)
+    return escolhido
+
+
 async def transcribe(pcmu_bytes: bytes) -> str:
     if not tem_fala(pcmu_bytes):
         return ""
@@ -146,6 +178,8 @@ async def transcribe(pcmu_bytes: bytes) -> str:
         if not texto:  # 15/12: uma palavra de 200 ms e boa energia voltou vazia; o modelo desiste de áudio tão curto
             texto = await _pedir(settings.stt_model, _to_wav(pcmu_bytes, reforcado=True, margem_ms=_MARGEM_3_MS), com_prompt=False)
             logger.info("STT 3.ª tentativa (16 kHz, margem de %d ms, sem prompt): %r", _MARGEM_3_MS, texto)
+            if not texto:  # palavras isoladas («sim», «não») de ~200 ms: ver `voz-sim-curto-plano.md`, fase 2
+                texto = await _fallback_curto(wav_bytes)
     alucinacao = e_alucinacao(texto)
     if not texto or alucinacao:  # o log da chamada só mostra o que sobra depois do filtro
         logger.info("STT bruto %r (%s)", texto, "descartado como alucinação" if alucinacao else "vazio")

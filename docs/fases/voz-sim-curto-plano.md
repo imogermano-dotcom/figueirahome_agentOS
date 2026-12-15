@@ -76,3 +76,22 @@ Alterações:
 - Decisão: deixar assim. Alternativa não feita: `gpt-4o-mini-transcribe` como 4.ª tentativa só em respostas <0,7 s
   (acertou o «Sim.» perdido, mas erra muito noutras frases e arrisca texto errado em vez de «não percebi»).
 - Reabrir se `voz_stt_descarte` mostrar `stt_vazio` frequente em respostas de «sim».
+
+## Fase 2 — palavras isoladas (3.ª chamada de teste, 15/12, 14:27)
+
+9 `stt_vazio` em ~20 turnos: 5 «não» curtos seguidos (160–240 ms) sem resposta, que custaram ~60 s, e 2 «sim» de 220 e
+280 ms. Energia boa (pico 12 000–19 000): não é o VAD, é o modelo principal a devolver vazio em palavras isoladas, nas
+3 tentativas. Frases de 2+ palavras passaram sempre. Nos casos lidos, o `gpt-4o-mini-transcribe` e o `whisper-1`
+acertaram («Sim.», «Não, não.») mas noutros turnos alucinam («Hum.», «Fim.», «Bom dia.»).
+
+Alteração (`stt.py`): se o principal devolver vazio nas 3 tentativas, pede-se o mesmo áudio ao `gpt-4o-mini-transcribe` e
+ao `whisper-1` e só se aceita o texto se:
+1. for uma resposta curta de lista fechada (≤3 palavras, todas em: sim, não, ok, okay, certo, claro, pode, obrigado,
+   obrigada, exato, correto, pois, isso, talvez), ou
+2. os dois modelos concordarem (iguais sem maiúsculas nem pontuação), não vazios e sem alucinação conhecida.
+
+Qualquer outra coisa continua vazia (a assistente pede para repetir). Custo: 2 chamadas extra de STT só nos turnos que
+hoje falham. Reversão: apagar `_fallback_curto` e a chamada em `transcribe`.
+
+Testes: escolha (lista fechada, concordância, alucinações recusadas, discordância) e o encadeamento em `transcribe`.
+Medição depois do deploy: nova chamada com «sim»/«não» isolados; ver `voz_stt_descarte` e as linhas «STT fallback» no log.
