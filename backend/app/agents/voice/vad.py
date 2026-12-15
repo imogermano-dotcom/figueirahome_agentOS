@@ -14,7 +14,7 @@ from app.agents.voice.stt import LIMIAR_RMS, _ulaw2lin
 
 _BYTES_POR_MS = 8        # PCMU a 8 kHz
 FIM_DE_FRASE_MS = 550    # silêncio que fecha a frase (700 até 02/12; subir se cortar pausas: voz-fluidez-plano.md)
-MIN_FALA_MS = 150        # menos que isto é um estalido, não uma frase
+MIN_FALA_MS = 80         # menos que isto é um estalido (150 até 15/12: perdia o «sim» sozinho; voz-sim-curto-plano.md)
 MAX_FRASE_MS = 15_000    # corta frases sem fim (ruído contínuo, monólogo)
 _PRE_ROLL_MS = 200       # o início da frase costuma estar abaixo do limiar
 _CAUDA_MS = 250          # silêncio final que segue com a frase: os 700 ms todos diluíam respostas curtas
@@ -43,6 +43,7 @@ class DetetorDeFrase:
         self.limiar = float(LIMIAR_RMS)
         self.fala_ignorada_ms = 0.0  # fala ouvida enquanto a assistente falava (barge-in desligado): diagnóstico
         self.curta_ms = 0.0  # fala da última frase descartada por curta: diagnóstico
+        self.curta: dict = {}  # energia da última fala descartada por curta (pico, media, limiar, fala_ms): diagnóstico
         self.ultima: dict = {}  # energia da última frase entregue (pico, média, limiar, fala_ms, atraso_ms): diagnóstico
         self.reset()
 
@@ -112,6 +113,9 @@ class DetetorDeFrase:
         if self._silencio_ms >= FIM_DE_FRASE_MS or len(self._frase) >= MAX_FRASE_MS * _BYTES_POR_MS:
             frase = None
             self.curta_ms = 0.0 if self._fala_ms >= MIN_FALA_MS else self._fala_ms
+            if self._fala_ms < MIN_FALA_MS and self._rms_fala:
+                self.curta = {"pico": self._pico, "media": sum(self._rms_fala) / len(self._rms_fala),
+                              "limiar": self.limiar, "fala_ms": self._fala_ms}
             if self._fala_ms >= MIN_FALA_MS:
                 excesso = int(max(0.0, self._silencio_ms - _CAUDA_MS) * _BYTES_POR_MS)
                 frase = bytes(self._frase[: len(self._frase) - excesso])

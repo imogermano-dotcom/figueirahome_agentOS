@@ -22,6 +22,15 @@ FALA = b"\x00\x80" * 80      # 20 ms a ±32124
 SILENCIO = b"\xff" * 160    # 20 ms a zero
 
 
+@pytest.fixture(autouse=True)
+def _sem_registo_na_base(monkeypatch):
+    monkeypatch.setattr(audio_ws, "_gravar_descarte", lambda motivo, energia: _descartes.append(motivo))
+    _descartes.clear()
+
+
+_descartes: list[str] = []
+
+
 def _alimenta(det, blocos):
     return [r for b in blocos if (r := det.feed(b)) is not None]
 
@@ -62,7 +71,13 @@ def test_pausa_curta_no_meio_nao_parte_a_frase():
 
 def test_estalido_curto_e_descartado():
     det = vad.DetetorDeFrase()
-    assert _alimenta(det, [FALA] * 5 + [SILENCIO] * 60) == [], "100 ms de fala não chegam"
+    assert _alimenta(det, [SILENCIO] * 15 + [FALA] * 3 + [SILENCIO] * 60) == [], "60 ms de fala não chegam"
+    assert det.curta["fala_ms"] == 60 and det.curta_ms == 60
+
+
+def test_um_sim_de_100_ms_fecha_frase():
+    """15/12: com MIN_FALA_MS a 150 o «sim» sozinho era descartado e a chamada ficava calada."""
+    assert len(_alimenta(vad.DetetorDeFrase(), [SILENCIO] * 15 + [FALA] * 5 + [SILENCIO] * 60)) == 1
 
 
 def test_pre_roll_guarda_o_inicio_da_frase():
@@ -228,6 +243,7 @@ def test_stt_vazio_a_1_falha_a_assistente_pede_que_repita(monkeypatch):
     """18/10: texto vazio ao 1.º erro era ignorado e a chamada ficava morta."""
     ditas, claude = _ws_com_stt(monkeypatch, [""])
     assert ditas == [audio_ws._STT_RETRY_MSG] and claude == []
+    assert _descartes == ["stt_vazio"]
 
 
 def test_stt_vazio_tres_vezes_muda_a_mensagem_e_volta_a_contar(monkeypatch):

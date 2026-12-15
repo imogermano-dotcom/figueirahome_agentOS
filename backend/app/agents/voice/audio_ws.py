@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import logging
@@ -12,9 +13,11 @@ from app.agents.voice.claude_agent import FIM_CHAMADA, get_response, limpar_para
 from app.agents.voice.stt import transcribe
 from app.agents.voice.vad import DetetorDeFrase
 from app.config import settings
+from app.db.supabase_client import get_supabase
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+_registos: set[asyncio.Task] = set()  # referência forte: uma tarefa solta pode ser apanhada pelo GC a meio
 
 _STT_RETRY_MSG = "Desculpe, não percebi. Pode repetir, por favor?"
 _STT_LINHA_MA = "A linha parece estar má. Se preferir, um consultor liga-lhe para este número. Pode repetir, por favor?"
@@ -27,6 +30,24 @@ _ADEUS_SILENCIO = "Não consigo ouvi-lo. Um consultor volta a ligar-lhe. Obrigad
 _REPETICOES_ATE_DESISTIR = 2  # à 3.ª pergunta quase igual seguida desiste: 28/10 repetiu a mesma pergunta 3 vezes
 _DESISTIR = "Parece que a linha está má e não o consigo ouvir bem. Um consultor liga-lhe para este número. Obrigada e até breve."
 _BARGE_IN_MS = 400  # fala contínua por cima da assistente para a cortar (um estalido não a corta)
+
+
+def _gravar_descarte(motivo: str, energia: dict) -> None:
+    try:
+        get_supabase().table("agente_sync_log").insert({
+            "tipo": "voz_stt_descarte", "origem": "voz",
+            "resumo": {"motivo": motivo, **{k: round(float(energia.get(k, 0))) for k in ("fala_ms", "pico", "media", "limiar")}},
+        }).execute()
+    except Exception:
+        logger.exception("Falha a registar a fala perdida")
+
+
+def _registar_descarte(motivo: str, energia: dict) -> None:
+    """Fala que nunca chegou ao motor («curta» no VAD, «stt_vazio» no STT): sem isto só ficava no log do Fly, que
+    guarda minutos (15/12: o «sim» perdido não se pôde provar). Sem texto nem telefone. Nunca levanta nem atrasa o turno."""
+    tarefa = asyncio.get_running_loop().run_in_executor(None, _gravar_descarte, motivo, dict(energia))
+    _registos.add(tarefa)
+    tarefa.add_done_callback(_registos.discard)
 
 
 @router.websocket("/ws/audio/{call_control_id}")
@@ -53,6 +74,7 @@ async def audio_websocket(websocket: WebSocket, call_control_id: str):
                 if detetor.curta_ms:
                     logger.info("[%s] fala de %.0f ms descartada por curta (limiar %.0f)", call_control_id[-6:],
                                 detetor.curta_ms, detetor.limiar)
+                    _registar_descarte("curta", detetor.curta)
                     detetor.curta_ms = 0.0
                 if detetor.fala_ignorada_ms:
                     logger.info("[%s] %.0f ms de fala ignorada enquanto a assistente falava", call_control_id[-6:],
@@ -126,6 +148,7 @@ async def _process_turn(session, call_control_id: str, audio_bytes: bytes, energ
     if not text or len(text.strip()) < 2:
         # O detetor só entrega frases com fala: texto vazio é o STT a falhar, não a pessoa calada. Calar-se aqui
         # deixava a chamada morta (18/10: o nome dito a seguir à pergunta nunca teve resposta).
+        _registar_descarte("stt_vazio", e)
         session.stt_fail_count += 1
         aviso = _STT_RETRY_MSG if session.stt_fail_count < _FALHAS_ATE_LINHA_MA else _STT_LINHA_MA
         if session.stt_fail_count >= _FALHAS_ATE_LINHA_MA:
