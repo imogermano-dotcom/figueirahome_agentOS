@@ -159,6 +159,13 @@ def test_limpar_para_voz_tira_o_que_o_tts_leria_em_voz_alta():
     assert limpar_para_voz("[só isto]") == ""
 
 
+def test_limpar_para_voz_tira_o_enchimento_dito_antes_da_ferramenta():
+    from app.agents.voice.claude_agent import limpar_para_voz
+    sujo = "Fico a aguardar — um momento.\n\nFicou registado. Um consultor entrará em contacto."
+    assert limpar_para_voz(sujo) == "Ficou registado. Um consultor entrará em contacto."
+    assert limpar_para_voz("Um momento.") == "Um momento.", "se só houver enchimento, não fica sem resposta"
+
+
 def _media(bloco):
     return json.dumps({"event": "media", "media": {"payload": base64.b64encode(bloco).decode()}})
 

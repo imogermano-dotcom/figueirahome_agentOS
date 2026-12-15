@@ -84,6 +84,7 @@ def _normalizar(pcm: bytes) -> bytes:
 
 _TAXA_REFORCO = 16_000
 _MARGEM_REFORCO_MS = 300
+_MARGEM_3_MS = 1000  # 3.ª tentativa: mais silêncio à volta de uma palavra muito curta
 
 
 def _para_16k(pcm: bytes) -> bytes:
@@ -97,14 +98,14 @@ def _para_16k(pcm: bytes) -> bytes:
     return struct.pack(f"<{len(saida)}h", *saida)
 
 
-def _to_wav(pcmu_bytes: bytes, reforcado: bool = False) -> bytes:
+def _to_wav(pcmu_bytes: bytes, reforcado: bool = False, margem_ms: int = _MARGEM_REFORCO_MS) -> bytes:
     """`reforcado`: 16 kHz com 300 ms de silêncio em cada ponta, para a 2.ª tentativa quando a 1.ª vem vazia.
     As respostas curtas («sim», um nome) chegavam vazias: pouca fala, e o modelo desiste."""
     pcm = _normalizar(_ulaw2lin(pcmu_bytes))
     taxa = SAMPLE_RATE
     if reforcado:
         taxa = _TAXA_REFORCO
-        margem = bytes(_MARGEM_REFORCO_MS * taxa // 1000 * 2)
+        margem = bytes(margem_ms * taxa // 1000 * 2)
         pcm = margem + _para_16k(pcm) + margem
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
@@ -142,6 +143,9 @@ async def transcribe(pcmu_bytes: bytes) -> str:
     if not texto:  # resposta curta: 2.ª tentativa com 16 kHz, margem de silêncio e sem prompt
         texto = await _pedir(settings.stt_model, _to_wav(pcmu_bytes, reforcado=True), com_prompt=False)
         logger.info("STT 2.ª tentativa (16 kHz, margem, sem prompt): %r", texto)
+        if not texto:  # 15/12: uma palavra de 200 ms e boa energia voltou vazia; o modelo desiste de áudio tão curto
+            texto = await _pedir(settings.stt_model, _to_wav(pcmu_bytes, reforcado=True, margem_ms=_MARGEM_3_MS), com_prompt=False)
+            logger.info("STT 3.ª tentativa (16 kHz, margem de %d ms, sem prompt): %r", _MARGEM_3_MS, texto)
     alucinacao = e_alucinacao(texto)
     if not texto or alucinacao:  # o log da chamada só mostra o que sobra depois do filtro
         logger.info("STT bruto %r (%s)", texto, "descartado como alucinação" if alucinacao else "vazio")

@@ -91,11 +91,18 @@ _ENTRE_RETOS = re.compile(r"\[[^\]]*\]")
 _SIMBOLOS = re.compile(r"[*_#`>~]")
 
 
+# 15/12: a frase dita antes da ferramenta saiu «Fico a aguardar — um momento.» apesar da regra no prompt: sai em código.
+_ENCHIMENTO = re.compile(r"\b(fico a (aguardar|registar)|um momento|já registo|aguarde)\b", re.I)
+
+
 def limpar_para_voz(texto: str) -> str:
     """O TTS lê tudo em voz alta. Em 17/10 o modelo escreveu «[A usar tool pesquisar_imoveis com: ...]»
     (imita ferramentas que a voz não tem): sai do texto antes de falar, e do histórico."""
     texto = _SIMBOLOS.sub("", _ENTRE_RETOS.sub(" ", texto))
-    return re.sub(r"\s+", " ", texto).strip()
+    texto = re.sub(r"\s+", " ", texto).strip()
+    frases = re.split(r"(?<=[.!?…])\s+", texto)
+    sem_enchimento = [f for f in frases if not _ENCHIMENTO.search(f)]
+    return " ".join(sem_enchimento) if sem_enchimento else texto
 
 
 async def get_response(session: CallSession, user_text: str) -> str:

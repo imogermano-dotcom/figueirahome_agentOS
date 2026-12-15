@@ -229,11 +229,11 @@ def test_texto_normal_nao_gasta_2_tentativa(monkeypatch):
     assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "Sim." and len(chamadas) == 1
 
 
-def test_duas_tentativas_vazias_continuam_vazias(monkeypatch):
+def test_tres_tentativas_vazias_continuam_vazias(monkeypatch):
     chamadas = []
-    monkeypatch.setattr(stt, "_client", _cliente_sequencia(["", ""], chamadas))
+    monkeypatch.setattr(stt, "_client", _cliente_sequencia(["", "", ""], chamadas))
     monkeypatch.setattr(settings, "stt_comparar", "")
-    assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "" and len(chamadas) == 2
+    assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "" and len(chamadas) == 3
 
 
 def test_comparacao_desligada_so_chama_o_modelo_principal(monkeypatch):
@@ -331,3 +331,12 @@ def test_saudacao_por_hora_de_lisboa():
         s = saudacao(datetime(2026, 10, 28, hora, 30))
         assert s == f"{periodo}! {_CORPO_SAUDACAO}", (hora, s)
     assert "assistente virtual" in s and "transcrita" in s  # continua a dizer que é uma IA
+
+
+def test_3_tentativa_com_1_s_de_margem_quando_as_duas_primeiras_vem_vazias(monkeypatch):
+    """15/12: palavra de 200 ms com boa energia voltou vazia à 1.ª e à 2.ª."""
+    chamadas = []
+    monkeypatch.setattr(stt, "_client", _cliente_sequencia(["", "", "Obrigado."], chamadas))
+    monkeypatch.setattr(settings, "stt_comparar", "")
+    assert asyncio.run(stt.transcribe(bytes([0x00, 0x80]) * 8000)) == "Obrigado."
+    assert [c["taxa"] for c in chamadas] == [8000, 16000, 16000] and not chamadas[2]["prompt"]

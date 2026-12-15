@@ -56,3 +56,14 @@ código do «sim» à oferta de contacto.
 Só fora de uma chamada. Depois do deploy, o Miguel faz uma chamada de teste e diz «sim» sozinho umas 5 vezes
 à oferta de contacto. Ler `voz_stt_descarte` e os intervalos pergunta→resposta em `agente_conversas`.
 Critério: nenhum intervalo acima de ~10 s e 0 `curta` em respostas de «sim».
+
+## Resultado da chamada de teste (15/12, 14:07) e passo seguinte
+
+- O «Sim.» sozinho foi entendido (6 s) e não houve nenhum descarte `curta`: a correção do VAD funcionou.
+- Um `stt_vazio`: palavra de 200 ms com muita energia (pico 14878) que o Whisper devolveu vazia à 1.ª e à 2.ª.
+- A frase dita antes da ferramenta saiu «Fico a aguardar — um momento.», contra a regra do prompt.
+
+Alterações:
+- `stt.transcribe`: 3.ª tentativa com 1 s de silêncio de cada lado, só se as duas primeiras vierem vazias.
+- `claude_agent.limpar_para_voz`: retira, em código, as frases com «fico a aguardar/registar», «um momento», «já registo»
+  e «aguarde» (se só houver enchimento, mantém o texto). Reversão: apagar `_ENCHIMENTO`.
