@@ -67,3 +67,12 @@ Alterações:
 - `stt.transcribe`: 3.ª tentativa com 1 s de silêncio de cada lado, só se as duas primeiras vierem vazias.
 - `claude_agent.limpar_para_voz`: retira, em código, as frases com «fico a aguardar/registar», «um momento», «já registo»
   e «aguarde» (se só houver enchimento, mantém o texto). Reversão: apagar `_ENCHIMENTO`.
+
+## Estado final (15/12, 2.ª chamada de teste, 14:18)
+
+- Em produção (agentos v319): `MIN_FALA_MS` 80, 3.ª tentativa do STT, filtro do enchimento, registo `voz_stt_descarte`.
+- 0 descartes `curta`; o enchimento «Fico a registar» já não é dito. 2 `stt_vazio` em áudio claro (0,6 e 0,9 s): o modelo
+  principal devolve vazio nas 3 tentativas; a assistente pede para repetir (~7 s, antes 15–42 s).
+- Decisão: deixar assim. Alternativa não feita: `gpt-4o-mini-transcribe` como 4.ª tentativa só em respostas <0,7 s
+  (acertou o «Sim.» perdido, mas erra muito noutras frases e arrisca texto errado em vez de «não percebi»).
+- Reabrir se `voz_stt_descarte` mostrar `stt_vazio` frequente em respostas de «sim».
