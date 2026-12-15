@@ -96,6 +96,7 @@ class _BD:
 
     def table(self, nome):
         assert nome == "oportunidades"
+        self._in = None
         return self
 
     def select(self, *a):
@@ -103,6 +104,10 @@ class _BD:
         return self
 
     def gte(self, *a):
+        return self
+
+    def in_(self, _, refs):
+        self._in = [l for l in self.linhas if l["oportunidade_ref"] in refs]
         return self
 
     def order(self, *a):
@@ -124,6 +129,8 @@ class _BD:
     def execute(self):
         if self._upd is not None:
             return type("R", (), {"data": []})()
+        if self._in is not None:
+            return type("R", (), {"data": self._in})()
         return type("R", (), {"data": self.linhas[self._i:self._f + 1]})()
 
 
@@ -132,8 +139,9 @@ def _linha(ref, apagada=False, url=None):
             "apagada_no_ego": apagada}
 
 
-def _mundo(monkeypatch, linhas, ativas, apagadas=()):
+def _mundo(monkeypatch, linhas, ativas, apagadas=(), eliminadas=()):
     bd = _BD(linhas)
+    monkeypatch.setattr(ego_api, "refs_eliminadas", lambda: set(eliminadas))
     confirmadas = []
 
     def _confirmar(i):
@@ -309,3 +317,55 @@ def test_falha_do_endpoint_das_notas_avisa_e_devolve_502(monkeypatch):
     c, avisos, registos = _cliente(monkeypatch)
     monkeypatch.setattr(sync, "reconciliar_notas", lambda: (_ for _ in ()).throw(RuntimeError("503")))
     assert c.post("/api/oportunidades/sync/notas").status_code == 502 and len(avisos) == 1 and registos == []
+
+
+# ── a lista das eliminadas (Fase 2, 15/12) ─────────────────────────────────
+
+def test_refs_eliminadas_pede_o_estado_1_e_devolve_os_nomes(monkeypatch):
+    visto = {}
+
+    def _p(metodo, caminho, **kw):
+        visto.update(kw["json"])
+        return {"opportunities": [{"name": "VEN_1"}, {"name": "VEN_2"}, {}], "totalRows": 3}
+
+    monkeypatch.setattr(ego_api, "_pedido", _p)
+    assert ego_api.refs_eliminadas() == {"VEN_1", "VEN_2"}
+    assert visto["fieldStatusId"] == "1"
+
+
+def test_refs_eliminadas_pagina_cheia_pede_a_seguinte(monkeypatch):
+    paginas = {0: [{"name": "VEN_1"}, {"name": "VEN_2"}], 1: [{"name": "VEN_3"}]}
+    monkeypatch.setattr(ego_api, "_pedido", lambda m, c, **kw: {"opportunities": paginas[kw["json"]["pageIndex"]], "totalRows": 3})
+    assert ego_api.refs_eliminadas(por_pagina=2) == {"VEN_1", "VEN_2", "VEN_3"}
+
+
+def test_refs_eliminadas_lista_parcial_levanta(monkeypatch):
+    monkeypatch.setattr(ego_api, "_pedido", lambda *a, **k: {"opportunities": [{"name": "VEN_1"}], "totalRows": 9})
+    with pytest.raises(ego_api.EgoApiErro):
+        ego_api.refs_eliminadas()
+
+
+def test_eliminada_antiga_fora_da_janela_e_marcada_pela_lista(monkeypatch):
+    """VEN_20807: eliminada no eGO, editada há mais de 90 dias, por isso nunca era candidata."""
+    bd, confirmadas = _mundo(monkeypatch, [_linha("VEN_807")], ativas=set(), eliminadas={"VEN_807", "VEN_999"})
+    r = sync.reconciliar_apagadas(HOJE)
+    assert r["marcadas_lista"] == ["VEN_807"] and r["eliminadas_lista"] == 2 and confirmadas == []
+    (ref, valores), = bd.updates
+    assert ref == "VEN_807" and valores["apagada_no_ego"] is True
+
+
+def test_eliminada_ja_marcada_nao_se_repete(monkeypatch):
+    bd, _ = _mundo(monkeypatch, [_linha("VEN_807", apagada=True)], ativas=set(), eliminadas={"VEN_807"})
+    r = sync.reconciliar_apagadas(HOJE)
+    assert r["marcadas_lista"] == [] and bd.updates == []
+
+
+def test_falha_na_lista_conta_erro_e_o_caminho_antigo_continua(monkeypatch):
+    bd, confirmadas = _mundo(monkeypatch, [_linha("VEN_111")], ativas=set(), apagadas={"111"})
+
+    def _rebenta():
+        raise ego_api.EgoApiErro("página incompleta")
+
+    monkeypatch.setattr(ego_api, "refs_eliminadas", _rebenta)
+    r = sync.reconciliar_apagadas(HOJE)
+    assert r["erros"] == 1 and r["marcadas"] == ["VEN_111"] and r["marcadas_lista"] == []

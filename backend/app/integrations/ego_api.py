@@ -419,6 +419,24 @@ def refs_de_leads(ids: set[int], max_individuais: int = 60) -> dict[int, str]:
     return refs
 
 
+def refs_eliminadas(por_pagina: int = 500) -> set[str]:
+    """Referências das oportunidades ELIMINADAS no eGO (`ListOpportunityByPage` com `fieldStatusId: "1"`, 19 a 15/12; o `5` não devolve nada
+    no nosso eGO). Cobre qualquer idade, ao contrário das candidatas de `reconciliar_apagadas`. Levanta se a lista vier incompleta."""
+    refs, pagina, lidas = set(), 0, 0
+    while True:
+        d = _com_espera(lambda: _pedido("POST", "/lead/Opportunity/ListOpportunityByPage",
+                                        json={"fieldStatusId": "1", "pageIndex": pagina, "numberOfRecords": por_pagina}))
+        lote = d.get("opportunities", []) if isinstance(d, dict) else []
+        lidas += len(lote)
+        refs |= {o["name"] for o in lote if o.get("name")}
+        if len(lote) < por_pagina:
+            break
+        pagina += 1
+    if isinstance(d, dict) and d.get("totalRows", lidas) > lidas:
+        raise EgoApiErro(f"oportunidades eliminadas: página incompleta ({lidas} de {d['totalRows']})")
+    return refs
+
+
 def oportunidade_apagada(opportunity_id: int | str) -> bool:
     """Apagada no eGO: `fieldStatusId = 1` (a apagada é lógica e continua legível) ou 404. Arquivada NÃO é apagada.
     Qualquer outro erro levanta (não se marca sem saber)."""

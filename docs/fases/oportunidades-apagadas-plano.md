@@ -50,3 +50,25 @@ apagada já não bloqueia `_responsavel_da_oportunidade`.
 2. Commit, push e deploy do `figueirahome-agentos` (o cron já existe; **sem a coluna, o passo falha e conta em `erros`**, por isso a ordem conta).
 3. Verificar no dia seguinte: VEN_22277 e VEN_22261 marcadas.
 4. Docs: CLAUDE.md e este plano.
+
+## Fase 2 — lista das eliminadas (15/12, resposta do eGO de 14/12 a este pedido)
+
+**Dúvida da Janela Digital (TK:173607):** `fieldStatusId` 5 = Eliminada e 1 = Sem interesse; o passo das 04:17 trata o 1 como apagada.
+
+**Medido a 15/12 (só leitura):** no nosso eGO o 1 é mesmo o das eliminadas e o 5 não devolve nada.
+- `ListOpportunityByPage {"fieldStatusId":"1"}` → 19 OPs: VEN_22277, VEN_22261, VEN_22568, VEN_20807, os testes internos e CAP_/VEN_ nunca importados para a BD.
+- `{"fieldStatusId":"5"}` → 0 (`totalRows` 0).
+- `GetOpportunity` de VEN_22261 e VEN_22568 (as marcadas) → 1; de 4 OPs «Perdida» recentes → 0. Uma perdida nunca é marcada por engano.
+- Não encontrei OP «sem interesse» à parte; pedida ao Miguel a referência de uma, se existir.
+
+**Buraco:** VEN_20807 está eliminada no eGO e «Ativa» na BD (editada a 24/06, fora da janela de 90 dias das candidatas).
+
+**Desenho (aditivo, sem migration):**
+1. `ego_api.refs_eliminadas()`: `ListOpportunityByPage {"fieldStatusId":"1"}` paginada (500); levanta se as linhas lidas não baterem com o `totalRows` (nunca marcar com lista parcial). Devolve o conjunto de referências (`name`).
+2. `reconciliar_apagadas`: antes da confirmação OP a OP, marca qualquer linha da BD cuja referência esteja na lista e ainda não marcada (**sem janela de idade**). O caminho antigo (candidatas ≤90 dias fora da lista ativa + `GetOpportunity` 1 ou 404) fica para os 404, que a lista não mostra.
+3. Resumo ganha `eliminadas_lista` (tamanho da lista) e `marcadas_lista`. Desmarcação como hoje (voltou à lista ativa).
+4. **Não muda:** o critério `fieldStatusId == 1`, o limite de 100 chamadas, nenhuma escrita no eGO.
+
+**Testes:** lista parcial levanta; ref na lista e fora da janela de 90 dias marca; ref na lista já marcada não repete; ref fora da BD ignora-se; os testes existentes continuam a passar.
+
+**Passos:** (1) código e testes; (2) commit, push, deploy só com ordem expressa; (3) 1.ª corrida a ver: VEN_20807 marcada (1 escrita em produção, `?`: deixa-se ao cron das 04:17 ou corrida manual com ordem); (4) resposta ao Miguel no registo.

@@ -162,9 +162,24 @@ def reconciliar_apagadas(hoje: date | None = None) -> dict:
         inicio += 1000
         if len(lote) < 1000:
             break
-    por_confirmar = [r for r in candidatas if not r.get("apagada_no_ego") and r["oportunidade_ref"] not in ativas and r.get("url")]
+    resumo = {"candidatas": 0, "marcadas": [], "desmarcadas": [], "adiadas": 0, "erros": 0, "eliminadas_lista": 0, "marcadas_lista": []}
+    try:  # a lista das eliminadas cobre qualquer idade (VEN_20807, editada há mais de 90 dias); falha ou lista parcial: não se marca por ela
+        eliminadas = ego_api.refs_eliminadas()
+        resumo["eliminadas_lista"] = len(eliminadas)
+        for i in range(0, len(eliminadas), 200):
+            for r in (sb.table("oportunidades").select("oportunidade_ref,apagada_no_ego")
+                      .in_("oportunidade_ref", sorted(eliminadas)[i:i + 200]).execute().data):
+                if not r.get("apagada_no_ego") and r["oportunidade_ref"] not in ativas:
+                    sb.table("oportunidades").update({"apagada_no_ego": True, "apagada_em": datetime.now(timezone.utc).isoformat()})                         .eq("oportunidade_ref", r["oportunidade_ref"]).execute()
+                    resumo["marcadas_lista"].append(r["oportunidade_ref"])
+    except Exception:
+        logger.exception("Falha a ler/marcar a lista das oportunidades eliminadas")
+        resumo["erros"] += 1
+    ja = set(resumo["marcadas_lista"])
+    por_confirmar = [r for r in candidatas if not r.get("apagada_no_ego") and r["oportunidade_ref"] not in ativas and r["oportunidade_ref"] not in ja
+                     and r.get("url")]
     voltaram = [r for r in candidatas if r.get("apagada_no_ego") and r["oportunidade_ref"] in ativas]
-    resumo = {"candidatas": len(por_confirmar), "marcadas": [], "desmarcadas": [], "adiadas": 0, "erros": 0}
+    resumo["candidatas"] = len(por_confirmar)
     for r in voltaram:
         sb.table("oportunidades").update({"apagada_no_ego": False, "apagada_em": None}).eq("oportunidade_ref", r["oportunidade_ref"]).execute()
         resumo["desmarcadas"].append(r["oportunidade_ref"])
