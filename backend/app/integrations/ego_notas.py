@@ -159,3 +159,46 @@ def gravar(novas_: list[dict], origem: str = "manual") -> dict:
     if r["inseridas"]:
         r["propagado"] = sb.rpc("propagar_contacto_id", {}).execute().data
     return r
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def conciliar(ativas: list[dict], desde: str, escrever: bool = True) -> dict:
+    """Compara a API com `notas` nos últimos dias (#28, 16/12). Linhas sem `nota_ego_id` que a API reconhece pela chave
+    (ref, dia, texto) recebem o id (UPDATE só dessa coluna: não dispara a IA). Conta, sem escrever: `editadas` (mesmo id, texto
+    diferente) e `ausentes` (id na BD, dentro da janela e de uma oportunidade ativa, que a API já não devolve). O 1.º dia da janela
+    fica fora dos `ausentes` (efeito do `minDate`). A lista da API não traz sinal de edição/apagada (`alterDate` = `createDate`)."""
+    nome_de = {o["id"]: o["name"] for o in ativas if o.get("name")}
+    api = {n["id"]: n for n in notas_da_api(list(nome_de)) if (n.get("createDate") or "")[:10] >= desde and n["objectId"] in nome_de}
+    sb, linhas, ini = get_supabase(), [], 0
+    while True:
+        l = sb.table("notas").select("id,oportunidade_ref,nota_data_iso,nota_texto,nota_ego_id").gte("nota_data_iso", desde).order("id").range(ini, ini + 999).execute().data
+        linhas += l
+        ini += 1000
+        if len(l) < 1000:
+            break
+    com_id = {x["nota_ego_id"] for x in linhas if x.get("nota_ego_id")}
+    por_chave: dict[tuple, list[int]] = {}
+    for i, n in api.items():
+        if i not in com_id:
+            por_chave.setdefault(chave(nome_de[n["objectId"]], n["createDate"][:10], texto_de(n.get("description"))), []).append(i)
+    r = {"adotadas": 0, "adotar_erros": 0, "editadas": 0, "ausentes": 0}
+    for x in linhas:
+        if x.get("nota_ego_id"):
+            a = api.get(x["nota_ego_id"])
+            if a is None:
+                r["ausentes"] += x["nota_data_iso"] > desde and x["oportunidade_ref"] in nome_de.values()
+            elif _norm(texto_de(a.get("description")))[:1200] != _norm(texto_de(x["nota_texto"]))[:1200]:
+                r["editadas"] += 1
+            continue
+        ids = por_chave.get(chave(x["oportunidade_ref"], x["nota_data_iso"] or "", texto_de(x["nota_texto"])))
+        if ids and escrever:
+            try:
+                sb.table("notas").update({"nota_ego_id": ids.pop(0)}).eq("id", x["id"]).execute()
+                r["adotadas"] += 1
+            except Exception as e:  # ex.: id repetido (índice único): conta e segue
+                logger.warning("notas: adotar id falhou (%s)", type(e).__name__)
+                r["adotar_erros"] += 1
+    return r

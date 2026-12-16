@@ -232,7 +232,7 @@ def _cliente(monkeypatch, propostas=None, apagadas=None, falha_propostas=None, f
 
     monkeypatch.setattr(sync, "reconciliar_propostas", _p)
     monkeypatch.setattr(sync, "reconciliar_apagadas", _a)
-    monkeypatch.setattr(sync, "reconciliar_notas", lambda: {"por_gravar": 0})
+    monkeypatch.setattr(sync, "reconciliar_notas", lambda so_notas=False: {"por_gravar": 0})
     monkeypatch.setattr(sync, "falha_de_sync", _aviso)
     monkeypatch.setattr(sync, "_log_execucao", _log)
     app = FastAPI()
@@ -261,14 +261,14 @@ def test_falha_das_propostas_nao_esconde_as_apagadas(monkeypatch):
 
 def test_falha_das_notas_nao_esconde_o_resto(monkeypatch):
     c, avisos, _ = _cliente(monkeypatch)
-    monkeypatch.setattr(sync, "reconciliar_notas", lambda: (_ for _ in ()).throw(RuntimeError("503")))
+    monkeypatch.setattr(sync, "reconciliar_notas", lambda so_notas=False: (_ for _ in ()).throw(RuntimeError("503")))
     r = c.post("/api/oportunidades/sync/propostas")
     assert r.status_code == 200 and r.json()["na_api"] == 1 and "notas" in r.json()["falhas"][0] and len(avisos) == 1
 
 
 def test_falha_das_tres_devolve_502(monkeypatch):
     c, avisos, _ = _cliente(monkeypatch, falha_propostas=RuntimeError("a"), falha_apagadas=RuntimeError("b"))
-    monkeypatch.setattr(sync, "reconciliar_notas", lambda: (_ for _ in ()).throw(RuntimeError("c")))
+    monkeypatch.setattr(sync, "reconciliar_notas", lambda so_notas=False: (_ for _ in ()).throw(RuntimeError("c")))
     assert c.post("/api/oportunidades/sync/propostas").status_code == 502 and len(avisos) == 1
 
 
@@ -307,7 +307,7 @@ if __name__ == "__main__":
 def test_endpoint_das_notas_corre_so_as_notas_e_regista(monkeypatch):
     c, avisos, registos = _cliente(monkeypatch)
     monkeypatch.setattr(sync, "reconciliar_propostas", lambda: pytest.fail("não é para as propostas"))
-    monkeypatch.setattr(sync, "reconciliar_notas", lambda: {"por_gravar": 3, "gravadas": 1, "adiadas": 2, "ligado": True})
+    monkeypatch.setattr(sync, "reconciliar_notas", lambda so_notas=False: {"por_gravar": 3, "gravadas": 1, "adiadas": 2, "ligado": True})
     r = c.post("/api/oportunidades/sync/notas")
     assert r.status_code == 200 and r.json()["adiadas"] == 2 and avisos == []
     assert registos == [({"por_gravar": 3, "gravadas": 1, "adiadas": 2, "ligado": True}, "egorealestate_notas")]
@@ -315,7 +315,7 @@ def test_endpoint_das_notas_corre_so_as_notas_e_regista(monkeypatch):
 
 def test_falha_do_endpoint_das_notas_avisa_e_devolve_502(monkeypatch):
     c, avisos, registos = _cliente(monkeypatch)
-    monkeypatch.setattr(sync, "reconciliar_notas", lambda: (_ for _ in ()).throw(RuntimeError("503")))
+    monkeypatch.setattr(sync, "reconciliar_notas", lambda so_notas=False: (_ for _ in ()).throw(RuntimeError("503")))
     assert c.post("/api/oportunidades/sync/notas").status_code == 502 and len(avisos) == 1 and registos == []
 
 

@@ -199,10 +199,12 @@ def reconciliar_apagadas(hoje: date | None = None) -> dict:
 _JANELA_NOTAS_DIAS = 7  # notas escritas nos últimos dias (1 por oportunidade e por volta: as outras esperam); o histórico anterior recuperou-se à mão a 31/10
 
 
-def reconciliar_notas() -> dict:
+def reconciliar_notas(so_notas: bool = False) -> dict:
     """Notas novas das oportunidades ativas pela API (fase A2). Com `NOTAS_API_EGO` vazio só conta; ligado, grava (INSERT linha a linha).
     Os triggers de IA disparam por nota (ver plano): duas notas da mesma oportunidade no mesmo dia podem repetir a extração."""
     ativas = ego_api.oportunidades_ativas()
+    if so_notas:  # volta curta de 10 em 10 min (#28, 16/12): o resto corre na volta completa
+        return _gravar_notas(ativas, {})
     try:  # primeiro as oportunidades novas que o relatório ainda não trouxe, para as notas delas terem onde se prender (FK)
         oportunidades = ego_oportunidades.criar_em_falta(ativas, bool(settings.oportunidades_api_ego))
     except Exception:
@@ -218,6 +220,16 @@ def reconciliar_notas() -> dict:
     except Exception:
         logger.exception("Falha a sincronizar as atribuições")
         oportunidades["atribuicoes"] = {"erro": True}
+    desde = (date.today() - timedelta(days=_JANELA_NOTAS_DIAS)).isoformat()
+    try:  # ids das notas do relatório e contagem de editadas/ausentes; nunca derruba as notas
+        oportunidades["conciliar"] = ego_notas.conciliar(ativas, desde)
+    except Exception:
+        logger.exception("Falha a conciliar as notas")
+        oportunidades["conciliar"] = {"erro": True}
+    return _gravar_notas(ativas, oportunidades)
+
+
+def _gravar_notas(ativas: list[dict], oportunidades: dict) -> dict:
     por_gravar = ego_notas.novas((date.today() - timedelta(days=_JANELA_NOTAS_DIAS)).isoformat(), ativas)
     if not settings.notas_api_ego:
         return {"por_gravar": len(por_gravar), "gravadas": 0, "ligado": False, "oportunidades": oportunidades}
@@ -261,12 +273,12 @@ async def sync_propostas_endpoint(acesso=Depends(require_sync_access)):
 
 
 @router.post("/oportunidades/sync/notas")
-async def sync_notas_endpoint(acesso=Depends(require_sync_access)):
+async def sync_notas_endpoint(so_notas: bool = False, acesso=Depends(require_sync_access)):
     """Só as notas novas pela API (pedido #28, 26/11): corre de hora a hora e grava 1 por oportunidade e por volta, por isso
     3 notas da mesma oportunidade entram em 3 horas e não em 3 dias. O passo diário das propostas também as reconcilia."""
     origem = "cron" if acesso == "sync-secret" else "manual"
     try:
-        resumo = await asyncio.get_event_loop().run_in_executor(None, reconciliar_notas)
+        resumo = await asyncio.get_event_loop().run_in_executor(None, reconciliar_notas, so_notas)
     except Exception as e:
         logger.exception("Falha na reconciliação das notas")
         await falha_de_sync("egorealestate_notas", "notas", origem, repr(e))

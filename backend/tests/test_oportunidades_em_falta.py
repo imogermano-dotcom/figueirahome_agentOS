@@ -176,9 +176,10 @@ def test_volta_das_notas_cria_as_oportunidades_antes_e_nao_cai_se_falhar(monkeyp
     monkeypatch.setattr(sync.ego_oportunidades, "atualizar_existentes", lambda a, g: {"a_atualizar": 0})
     monkeypatch.setattr(sync.ego_atribuicoes, "sincronizar", lambda a, g: {"abrir": 0})
     monkeypatch.setattr(settings, "oportunidades_api_ego", "")
+    monkeypatch.setattr(ego_notas, "conciliar", lambda a, d: {"adotadas": 0})
     r = sync.reconciliar_notas()
     assert chamadas == [("criar", False), ("novas", [{"name": "VEN_1"}])], "só conta (interruptor vazio) e antes das notas; a lista lê-se uma vez"
-    assert r["oportunidades"] == {"em_falta": 1, "criaria": 1, "atualizar": {"a_atualizar": 0}, "atribuicoes": {"abrir": 0}}, "depois de criar, atualiza as que já existem e regista os responsáveis"
+    assert r["oportunidades"] == {"em_falta": 1, "criaria": 1, "atualizar": {"a_atualizar": 0}, "atribuicoes": {"abrir": 0}, "conciliar": {"adotadas": 0}}, "depois de criar, atualiza as que já existem e regista os responsáveis"
     monkeypatch.setattr(settings, "oportunidades_api_ego", "1")
     sync.reconciliar_notas()
     assert chamadas[-2] == ("criar", True)

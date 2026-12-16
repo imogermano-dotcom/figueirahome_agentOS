@@ -142,3 +142,45 @@ def test_tipos_de_nota_le_o_nome_em_pt_pt(monkeypatch):
 
     monkeypatch.setattr(ego_api, "_pedido", lambda *a, **k: {"items": [{"id": 34, "name": "Com Tel Out"}, {"id": 5, "name": {"PT-PT": "Sistema"}}, {"id": 0, "name": "x"}]})
     assert ego_api.tipos_de_nota() == {34: "Com Tel Out", 5: "Sistema"}
+
+
+def test_volta_curta_so_grava_notas(monkeypatch):
+    """#28 (16/12): `so_notas` salta criar/atualizar/atribuições/conciliar."""
+    chamadas = []
+    monkeypatch.setattr(settings, "notas_api_ego", "1")
+    monkeypatch.setattr(sync.ego_api, "oportunidades_ativas", lambda: [])
+    for mod, nome in ((sync.ego_oportunidades, "criar_em_falta"), (sync.ego_oportunidades, "atualizar_existentes"),
+                      (sync.ego_atribuicoes, "sincronizar"), (ego_notas, "conciliar")):
+        monkeypatch.setattr(mod, nome, lambda *a: chamadas.append(nome))
+    monkeypatch.setattr(ego_notas, "novas", lambda desde="", ativas=None: [_n("VEN_1", "2026-12-16", 1)])
+    monkeypatch.setattr(ego_notas, "gravar", lambda n, origem="manual": {"inseridas": len(n), "erros": {}})
+    r = sync.reconciliar_notas(so_notas=True)
+    assert chamadas == [] and r["gravadas"] == 1
+
+
+class _Q:
+    def __init__(self, linhas, escritas):
+        self.linhas, self.escritas, self.upd = linhas, escritas, None
+
+    def select(self, *_): return self
+    def gte(self, *_): return self
+    def order(self, *_): return self
+    def range(self, *_): return self
+    def update(self, v): self.upd = v; return self
+    def eq(self, _, i): self.escritas.append((i, self.upd)); return self
+    def execute(self): return type("R", (), {"data": self.linhas if self.upd is None else []})()
+
+
+def test_conciliar_adota_ids_e_conta_editadas_e_ausentes(monkeypatch):
+    escritas = []
+    api = [{"id": 10, "objectId": 1, "createDate": "2026-12-15T10:00:00", "description": "Ligar ao cliente"},
+           {"id": 11, "objectId": 1, "createDate": "2026-12-15T11:00:00", "description": "Texto novo"}]
+    linhas = [{"id": 1, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-15", "nota_texto": "Ligar  ao cliente", "nota_ego_id": None},
+              {"id": 2, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-15", "nota_texto": "Texto velho", "nota_ego_id": 11},
+              {"id": 3, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-14", "nota_texto": "Apagada", "nota_ego_id": 99},
+              {"id": 4, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-10", "nota_texto": "Dia-limite", "nota_ego_id": 98}]
+    monkeypatch.setattr(ego_notas, "notas_da_api", lambda ids: api)
+    monkeypatch.setattr(ego_notas, "get_supabase", lambda: type("S", (), {"table": lambda self, n: _Q(linhas, escritas)})())
+    r = ego_notas.conciliar([{"id": 1, "name": "VEN_1"}], "2026-12-10")
+    assert r == {"adotadas": 1, "adotar_erros": 0, "editadas": 1, "ausentes": 1}
+    assert escritas == [(1, {"nota_ego_id": 10})]
