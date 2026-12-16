@@ -174,13 +174,15 @@ class _Q:
 def test_conciliar_adota_ids_e_conta_editadas_e_ausentes(monkeypatch):
     escritas = []
     api = [{"id": 10, "objectId": 1, "createDate": "2026-12-15T10:00:00", "description": "Ligar ao cliente"},
-           {"id": 11, "objectId": 1, "createDate": "2026-12-15T11:00:00", "description": "Texto novo"}]
+           {"id": 11, "objectId": 1, "createDate": "2026-12-15T11:00:00", "description": "Texto novo — registado no portal Figueira Home por Ana"}]
     linhas = [{"id": 1, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-15", "nota_texto": "Ligar  ao cliente", "nota_ego_id": None},
-              {"id": 2, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-15", "nota_texto": "Texto velho", "nota_ego_id": 11},
+              {"id": 2, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-15", "nota_texto": "Texto novo", "nota_ego_id": 11},
               {"id": 3, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-14", "nota_texto": "Apagada", "nota_ego_id": 99},
               {"id": 4, "oportunidade_ref": "VEN_1", "nota_data_iso": "2026-12-10", "nota_texto": "Dia-limite", "nota_ego_id": 98}]
     monkeypatch.setattr(ego_notas, "notas_da_api", lambda ids: api)
     monkeypatch.setattr(ego_notas, "get_supabase", lambda: type("S", (), {"table": lambda self, n: _Q(linhas, escritas)})())
     r = ego_notas.conciliar([{"id": 1, "name": "VEN_1"}], "2026-12-10")
-    assert r == {"adotadas": 1, "adotar_erros": 0, "editadas": 1, "ausentes": 1}
-    assert escritas == [(1, {"nota_ego_id": 10})]
+    assert r == {"adotadas": 1, "adotar_erros": 0, "editadas": 0, "ausentes": 1}, "sufixo do portal não é edição"
+    linhas[1]["nota_texto"] = "Texto velho"
+    assert ego_notas.conciliar([{"id": 1, "name": "VEN_1"}], "2026-12-10")["editadas"] == 1
+    assert escritas[0] == (1, {"nota_ego_id": 10})

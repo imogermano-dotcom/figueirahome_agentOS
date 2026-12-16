@@ -162,7 +162,8 @@ def gravar(novas_: list[dict], origem: str = "manual") -> dict:
 
 
 def _norm(t: str) -> str:
-    return re.sub(r"\s+", " ", t).strip().lower()
+    """Só letras e dígitos, sem o sufixo «— registado no portal … por …» (o portal grava sem ele, o eGO devolve-o): 16/12 deu 100 falsas edições."""
+    return re.sub(r"\W+", "", re.sub(r"(?is)registado no portal.*$", "", t)).lower()
 
 
 def conciliar(ativas: list[dict], desde: str, escrever: bool = True) -> dict:
