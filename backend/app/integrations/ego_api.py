@@ -138,6 +138,37 @@ def atualizar_lead(lead_id: int, **mudancas) -> dict:
 _RENOMEAR_LEITURA_ESCRITA_INVERSO = {v: k for k, v in _RENOMEAR_LEITURA_ESCRITA.items()}
 
 
+_consumo: dict[str, list[int]] = {}  # caminho -> [pedidos, bytes recebidos na rede (gzip), descomprimidos, enviados]
+_consumo_desde = time.time()
+_FLUSH_S = 300
+
+
+def _medir(r: httpx.Response) -> None:
+    """Conta pedidos e bytes por caminho (plano do eGO: 300k pedidos, 300 MB enviados, 30 GB recebidos por mês) e grava
+    o acumulado em `agente_sync_log` (`ego_api_consumo`) de 5 em 5 min. Nunca levanta. ponytail: perde ≤5 min se a máquina parar."""
+    global _consumo_desde
+    try:
+        with _lock:
+            c = _consumo.setdefault(r.request.url.path, [0, 0, 0, 0])
+            c[0] += 1
+            c[1] += r.num_bytes_downloaded
+            c[2] += len(r.content)
+            c[3] += len(r.request.content or b"")
+            if time.time() - _consumo_desde < _FLUSH_S:
+                return
+            resumo = {"desde": datetime.fromtimestamp(_consumo_desde).isoformat(timespec="seconds"),
+                      "por_caminho": dict(_consumo), "pedidos": sum(v[0] for v in _consumo.values()),
+                      "recebidos_rede": sum(v[1] for v in _consumo.values()),
+                      "recebidos_descomprimidos": sum(v[2] for v in _consumo.values()),
+                      "enviados": sum(v[3] for v in _consumo.values())}
+            _consumo.clear()
+            _consumo_desde = time.time()
+        from app.db.supabase_client import get_supabase
+        get_supabase().table("agente_sync_log").insert({"tipo": "ego_api_consumo", "origem": "app", "resumo": resumo}).execute()
+    except Exception:
+        logger.exception("contador de consumo do eGO falhou")
+
+
 def _pedido(metodo: str, caminho: str, **kw):
     """Os parâmetros próprios do pedido vão em `params=` e juntam-se ao `applicationId`. **Nunca no caminho** (`?x=1`): o httpx 0.28 (o do
     Fly) substitui a query do URL pelo `params=`, e o `GetOpportunity` dava 400 em produção com o httpx 0.27 do PC a funcionar (26/10)."""
@@ -146,6 +177,7 @@ def _pedido(metodo: str, caminho: str, **kw):
         params = {"applicationId": s["application_id"], **(kw.pop("params", None) or {})}
         r = c.request(metodo, f"{settings.egoapi_base_url}{caminho}", params=params,
                       headers={"Authorization": f"Bearer {s['token']}"}, **kw)
+        _medir(r)
         return _dados(r)
 
 
