@@ -191,8 +191,9 @@ def conciliar(ativas: list[dict], desde: str, escrever: bool = True) -> dict:
             a = api.get(x["nota_ego_id"])
             if a is None:
                 r["ausentes"] += x["nota_data_iso"] > desde and x["oportunidade_ref"] in nome_de.values()
-            elif _norm(texto_de(a.get("description")))[:1200] != _norm(texto_de(x["nota_texto"]))[:1200]:
-                r["editadas"] += 1
+            else:  # o portal acrescenta ao eGO uma linha de tipo («📞 Nota») que a BD não guarda: um texto dentro do outro não é edição
+                api_t, bd_t = _norm(texto_de(a.get("description")))[:1200], _norm(texto_de(x["nota_texto"]))[:1200]
+                r["editadas"] += api_t not in bd_t and bd_t not in api_t
             continue
         ids = por_chave.get(chave(x["oportunidade_ref"], x["nota_data_iso"] or "", texto_de(x["nota_texto"])))
         if ids and escrever:

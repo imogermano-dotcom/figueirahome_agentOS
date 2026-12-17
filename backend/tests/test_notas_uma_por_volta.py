@@ -183,6 +183,8 @@ def test_conciliar_adota_ids_e_conta_editadas_e_ausentes(monkeypatch):
     monkeypatch.setattr(ego_notas, "get_supabase", lambda: type("S", (), {"table": lambda self, n: _Q(linhas, escritas)})())
     r = ego_notas.conciliar([{"id": 1, "name": "VEN_1"}], "2026-12-10")
     assert r == {"adotadas": 1, "adotar_erros": 0, "editadas": 0, "ausentes": 1}, "sufixo do portal não é edição"
+    api[1]["description"] = "Nota Texto novo — registado no portal Figueira Home por Ana"
+    assert ego_notas.conciliar([{"id": 1, "name": "VEN_1"}], "2026-12-10")["editadas"] == 0, "linha de tipo do portal não é edição"
     linhas[1]["nota_texto"] = "Texto velho"
     assert ego_notas.conciliar([{"id": 1, "name": "VEN_1"}], "2026-12-10")["editadas"] == 1
     assert escritas[0] == (1, {"nota_ego_id": 10})
