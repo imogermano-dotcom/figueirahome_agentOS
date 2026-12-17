@@ -25,6 +25,7 @@ def test_medir_conta_e_grava_ao_fim_do_intervalo(monkeypatch):
     cli = httpx.Client(transport=httpx.MockTransport(
         lambda rq: httpx.Response(200, content=corpo, headers={"content-encoding": "gzip"})))
     ego_api._consumo.clear()
+    monkeypatch.setattr(ego_api, "_FLUSH_S", 300)
     monkeypatch.setattr(ego_api, "_consumo_desde", ego_api.time.time())
     r = cli.post("http://x/a/B", content=b"abc")
     ego_api._medir(r)

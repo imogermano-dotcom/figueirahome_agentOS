@@ -140,12 +140,12 @@ _RENOMEAR_LEITURA_ESCRITA_INVERSO = {v: k for k, v in _RENOMEAR_LEITURA_ESCRITA.
 
 _consumo: dict[str, list[int]] = {}  # caminho -> [pedidos, bytes recebidos na rede (gzip), descomprimidos, enviados]
 _consumo_desde = time.time()
-_FLUSH_S = 300
+_FLUSH_S = 0  # grava em cada pedido: a máquina pára entre corridas e o que está em memória perde-se (17/12: perdeu as leituras de 15 MB)
 
 
 def _medir(r: httpx.Response) -> None:
     """Conta pedidos e bytes por caminho (plano do eGO: 300k pedidos, 300 MB enviados, 30 GB recebidos por mês) e grava
-    o acumulado em `agente_sync_log` (`ego_api_consumo`) de 5 em 5 min. Nunca levanta. ponytail: perde ≤5 min se a máquina parar."""
+    o acumulado em `agente_sync_log` (`ego_api_consumo`) a cada pedido (`_FLUSH_S`). Nunca levanta."""
     global _consumo_desde
     try:
         with _lock:
