@@ -1,8 +1,8 @@
 # Notas do eGO em minutos, não em horas (pedido #28, etapa de 15/12)
 
-**Plano antes de código; nada deste plano está implementado.** Só contagens, sem textos nem nomes.
+**Implementado e em produção (16–18/12); resultado e desvios no fim. Resumo: `notas-cada-10-min-resumo.md`.** Só contagens, sem textos nem nomes.
 
-**Passo 1 feito (16/12, sem commit):** `reconciliar_notas(so_notas)`, `ego_notas.conciliar` (adota ids, conta `editadas`/`ausentes`) e testes; 1409 passam. Desvio: a conciliação corre em cada volta completa (hora a hora), não só às 04:17 (custa ~4 s). Falta o cron (passo 3).
+**Passo 1 feito (16/12, sem commit):** `reconciliar_notas(so_notas)`, `ego_notas.conciliar` (adota ids, conta `editadas`/`ausentes`) e testes; 1409 passam. Desvio: a conciliação corre em cada volta completa (hora a hora), não só às 04:17 (custa ~4 s). Passos 1 a 3 feitos a 16/12.
 Continua `notas-dedup-e-cadencia-plano.md` (hora a hora, entregue a 26–30/11).
 
 ## Pedido
@@ -39,7 +39,7 @@ Só INSERT/UPDATE em `notas` (nunca apaga); sem `InsertNote`/`UpdateNote`/`Delet
 ## Passos (cada um com OK próprio)
 1. Código e testes, sem commit.
 2. Commit, push, deploy do agentos.
-3. Cron: `sync-notas` (10 min, `so_notas=1`) + `sync-notas-completo` (hora a hora, o atual); deploy dos crons.
+3. Cron: `sync-notas-rapido` (10 min, `so_notas=1`) + `sync-notas` (hora a hora, o atual, nome mantido); deploy dos crons. **Feito.**
 4. Observar uma hora; ligar o resto; responder ao Miguel.
 5. Ver as contagens `editadas`/`ausentes` e decidir o passo 4 (escrever).
 
@@ -50,3 +50,10 @@ Só INSERT/UPDATE em `notas` (nunca apaga); sem `InsertNote`/`UpdateNote`/`Delet
 4. Sim, grava `nota_ego_id`, não insere se o id ou a chave (oportunidade, dia, texto) já existem; passa a preencher o id nas linhas do relatório que a API reconhece.
 5. A lista da API não mostra edição nem apagada (`alterDate` igual à criação em 1 487 notas, estado sempre ativo). Plano: releitura diária de 7 dias a comparar por id, primeiro só a contar; atuamos quando houver casos reais.
 6. Oportunidades, contactos, visitas e preferências: relatório e scraper às 03:37 UTC, mais as voltas da API de hora a hora (07:07–19:07) para oportunidades novas, atualizadas e responsáveis; propostas e apagadas às 04:17; tarefas às 05:07; imóveis de 10 em 10 min. Só as notas passam a 10 min.
+
+## Resultado em produção (18/12)
+- **Feito:** commits `b2c7fb8`, `d1a0187`, `bd515ef`; agentos v325; cron `sync-notas-rapido` (`2-52/10 * * * *`, `so_notas=1`, 24 h/dia). O cron completo manteve o nome `sync-notas` (`7 7-19 * * *`).
+- **Desvios do desenho:** (a) `conciliar` corre em cada volta completa (hora a hora) e não só às 04:17 com releitura de 7 dias (custa ~4 s); (b) o cron novo chama-se `sync-notas-rapido`, não `sync-notas`; (c) `editadas` compara por texto normalizado e **contenção** (o eGO acrescenta uma linha de tipo e o portal um sufixo: não são edições), depois de duas correções (`d1a0187`, `bd515ef`); antes davam 99 e 46 falsas.
+- **Medido:** 40 voltas seguidas com `erros: 0`; 43 notas inseridas. Atraso entre a criação no eGO e a gravação, em 30 notas: mediana 6,9 min, máximo 24 min (as notas seguintes da mesma OP esperam 1 volta cada, pela regra de 1 por OP e por volta); notas do portal (`InsertNote`) sem atraso. Adoção de `nota_ego_id`: 14 no 1.º ciclo, 0 erros. `conciliar` na volta das 04:17 de 18/12: `adotadas` 0, `ausentes` 0, `editadas` 0, `adotar_erros` 0.
+- **Por decidir:** a lista da API não mostra edições nem apagadas (`alterDate` = `createDate`, estado sempre ativo), por isso `editadas`/`ausentes` só contam e não escrevem; atuar quando houver casos reais (passo 5).
+- **Por fazer:** enviar a resposta ao Miguel, nota de registo e linha no CLAUDE.md.
