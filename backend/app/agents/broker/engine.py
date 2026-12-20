@@ -40,6 +40,7 @@ from app.agents.broker.guards import (
     e_fecho_da_pessoa,
     e_pedido_de_informacao,
     e_optout_explicito,
+    MOTIVO_VENDER_NA_VOZ,
     lead_aberta,
     marcar_contacto_respondeu,
     marcar_interesse_real,
@@ -196,6 +197,12 @@ _INSTRUCAO_VOZ = (
     "confirma-o em voz alta («Disse trezentos e cinquenta mil euros, certo?») antes de o aceitar. "
     "Nunca comentes preços, o mercado nem se o orçamento chega ou não para o que a pessoa procura: não tens esses dados; "
     "limita-te a recolher e diz que o consultor avalia as opções. "
+    "Se a pessoa disser que quer vender ou arrendar o seu imóvel, ou saber quanto vale (mesmo que também queira comprar), "
+    "deixa de falar de compra: pergunta, uma coisa de cada vez, o que quer vender e onde fica e o nome; depois pergunta se um "
+    "consultor pode ligar para este número. Guarda o nome com guardar_dados_cliente e escala com escalar_para_humano "
+    "(motivo «angariação — quer vender ou avaliar»), passando tipo_imovel e zona_imovel e, no resumo, o tipo, a zona, o nome "
+    "e, se a pessoa também quiser comprar, o que procura (tambem_procura_comprar). Não perguntes pela outra agência nem "
+    "pelos detalhes do imóvel: é o consultor que os pede. Nunca indiques valores nem comissões. "
     "Antes de te despedires, pergunta se um consultor pode ligar para este número e espera pela resposta; só depois "
     "confirmas e te despedes. Nunca digas «fico a registar»: o registo faz-se sem o anunciar. "
     "Quando tiveres de registar algo (guardar dados, escalar, encerrar), escreve primeiro a frase que vais dizer à pessoa "
@@ -438,7 +445,7 @@ async def _escalar_se_precisa(mensagem: str, agente: str, canal: str, tools_usad
     if agente not in _REDE_POR_CANAL.get(canal, ()) or any(t in _TOOLS_DE_REGISTO_DO_TURNO for t in tools_usadas):
         return False
     motivo = precisa_de_pessoa(mensagem, canal) or ("pedido de contacto da consultora" if aceitou_contacto(mensagem, ultima_resposta, canal) else None)
-    if not motivo:
+    if not motivo or (motivo == MOTIVO_VENDER_NA_VOZ and agente == A4):  # vender é o papel da Bárbara: o prompt dela já escala
         return False
 
     async def _escalar() -> bool:

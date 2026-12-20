@@ -193,3 +193,35 @@ def test_voz_sim_que_nao_comeca_por_sim_como_na_chamada_de_04_12():
         assert aceitou_contacto(msg, oferta, "voz")
     assert not aceitou_contacto("Não, prefiro que não.", oferta, "voz")
     assert not aceitou_contacto("É moradia.", oferta, "voz")
+
+
+# ── Voz: quem diz «quero vender» (C3 de 19/12, voz-vender-plano.md) ──────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("msg", ["Quero vender", "Quero comprar e vender uma casa", "Queria vender a minha casa em Buarcos", "Tenho um apartamento para vender"])
+def test_voz_quem_quer_vender_escala_como_angariacao(chamadas, msg):
+    from app.agents.broker import guards
+    assert guards.precisa_de_pessoa(msg, "voz") == guards.MOTIVO_VENDER_NA_VOZ
+    assert asyncio.run(engine._escalar_se_precisa(msg, "a1_vendedor", "voz", [], CTX_VOZ)) is True
+    assert chamadas[-1][1]["motivo"] == guards.MOTIVO_VENDER_NA_VOZ
+    assert not guards.motivo_de_compra(guards.MOTIVO_VENDER_NA_VOZ)  # não marca interesse de compra
+
+
+@pytest.mark.parametrize("msg", ["Quero comprar uma casa", "Não quero vender", "Está à venda?", "Quanto vale este anúncio?", "Bom dia"])
+def test_voz_quem_so_compra_nao_escala_como_venda(chamadas, msg):
+    from app.agents.broker import guards
+    assert guards.precisa_de_pessoa(msg, "voz") != guards.MOTIVO_VENDER_NA_VOZ
+    assert asyncio.run(engine._escalar_se_precisa(msg, "a1_vendedor", "voz", [], CTX_VOZ)) is False
+
+
+def test_voz_venda_so_na_voz_e_nao_na_barbara_nem_com_registo_no_turno(chamadas):
+    assert asyncio.run(engine._escalar_se_precisa("Quero vender", "a4_angariador", "voz", [], CTX_VOZ)) is False
+    assert asyncio.run(engine._escalar_se_precisa("Quero vender", "a1_vendedor", "voz", ["escalar_para_humano"], CTX_VOZ)) is False
+    assert not chamadas
+    from app.agents.broker import guards
+    assert guards.precisa_de_pessoa("Quero vender", "whatsapp") is None  # no WhatsApp a passagem trata disto
+    assert asyncio.run(engine._escalar_se_precisa("Quero vender", "a2_geral", "voz", [], CTX_VOZ)) is True
+
+
+def test_voz_instrucao_manda_recolher_o_minimo_e_nao_falar_de_valores():
+    t = engine._INSTRUCAO_VOZ
+    assert "quer vender ou avaliar" in t and "tambem_procura_comprar" in t and "Nunca indiques valores" in t

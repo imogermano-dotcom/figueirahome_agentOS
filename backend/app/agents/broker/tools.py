@@ -1005,6 +1005,9 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
         compra = str(inputs.get("tambem_procura_comprar") or "").strip()
         if compra and compra not in resumo_novo:  # F2 do #63: o aviso «também compra» não se perde na atualização
             resumo_novo = f"{resumo_novo}\nTambém procura comprar: {compra}".strip()
+        if voz and (bloco := _bloco_imovel_a_angariar(inputs)) and bloco not in resumo_novo:
+            # A tarefa nasce muitas vezes da rede em código (sem dados do imóvel): a atualização do modelo traz o bloco.
+            resumo_novo = f"{bloco}\n{resumo_novo}".strip()
         if motivo_pedido != motivo and resumo_novo:
             resumo_novo = f"({motivo_pedido}) {resumo_novo}"
         if await _run(_atualizar_escalada, contexto.get("conversa_id"), motivo, resumo_novo):

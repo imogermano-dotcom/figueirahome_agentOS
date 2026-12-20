@@ -297,3 +297,16 @@ def test_barbara_nao_encerra_por_recusar_a_visita_e_so_ela_conhece_a_avaliacao_a
     assert "avaliação à distância" not in _PROMPT_A1
     descricao = next(t for t in tools.TOOL_DEFINITIONS if t["name"] == "encerrar_lead")["description"]
     assert "NÃO é 'sem_interesse'" in descricao
+
+
+def test_voz_atualizacao_depois_da_rede_leva_o_bloco_do_imovel(escalar, monkeypatch):
+    """C3 de 19/12: a rede escala ao «quero vender» sem dados; a escalada do modelo, já com tipo e zona, atualiza a tarefa com o bloco."""
+    chamar, registo = escalar
+    vistos = {}
+    monkeypatch.setattr(tools, "_motivo_da_escalada_pendente", lambda conversa: "angariação — quer vender ou avaliar")
+    monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda *a: True)
+    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo: vistos.update(resumo=resumo) or True)
+    monkeypatch.setattr(tools, "consultoras_do_telefone", lambda tel: SEM)
+    inputs = {"telefone": "912345678", "motivo": "angariação — quer vender ou avaliar", "resumo": "Ana, quer vender", "tipo_imovel": "apartamento T2", "zona_imovel": "Buarcos"}
+    asyncio.run(tools._escalar_para_humano(inputs, {**CONTEXTO, "canal": "voz"}))
+    assert "Tipo:           apartamento T2" in vistos["resumo"] and "Buarcos" in vistos["resumo"] and vistos["resumo"].endswith("Ana, quer vender")

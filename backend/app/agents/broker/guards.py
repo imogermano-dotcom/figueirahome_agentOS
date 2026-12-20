@@ -280,6 +280,9 @@ def aceitou_contacto(mensagem: str | None, ultima_resposta: str | None, canal: s
                 and _OFERTA_DE_CONTACTO.search(ultima_resposta or ""))
 
 
+MOTIVO_VENDER_NA_VOZ = "angariação — quer vender ou avaliar"
+
+
 def precisa_de_pessoa(texto: str | None, canal: str = "whatsapp") -> str | None:
     """Motivo de escalada se a mensagem precisa de uma pessoa (proposta, reclamação, falar com alguém, visita já combinada,
     proprietário), ou `None`. Só para a rede em código: o modelo continua a ser o primeiro a decidir."""
@@ -290,6 +293,10 @@ def precisa_de_pessoa(texto: str | None, canal: str = "whatsapp") -> str | None:
         return "reclamação"
     if _VAI_AO_ESCRITORIO.search(t):
         return "vem ao escritório"
+    # Voz (C3 de 19/12): sem passagem à Bárbara, quem diz que quer vender fica registado para a angariação. «angaria» no motivo
+    # tira-o de `motivo_de_compra` (não marca interesse de compra). Vale também para «quero comprar e vender».
+    if canal == "voz" and quer_passar_para(t) == "vender_ou_avaliar":
+        return MOTIVO_VENDER_NA_VOZ
     if (_PEDE_PESSOA_VOZ if canal == "voz" else _PEDE_PESSOA).search(t) or _VISITA_COMBINADA.search(t) or _PROPRIETARIO.search(t):
         return "mensagem para a equipa"
     return None
