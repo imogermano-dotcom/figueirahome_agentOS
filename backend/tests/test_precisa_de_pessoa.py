@@ -225,3 +225,4 @@ def test_voz_venda_so_na_voz_e_nao_na_barbara_nem_com_registo_no_turno(chamadas)
 def test_voz_instrucao_manda_recolher_o_minimo_e_nao_falar_de_valores():
     t = engine._INSTRUCAO_VOZ
     assert "quer vender ou avaliar" in t and "tambem_procura_comprar" in t and "Nunca indiques valores" in t
+    assert "a venda vem primeiro" in t and "no máximo uma pergunta" in t
