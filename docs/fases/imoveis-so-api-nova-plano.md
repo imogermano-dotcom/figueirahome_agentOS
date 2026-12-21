@@ -114,3 +114,37 @@ Comissões (#41, o eGO ainda não as expõe), o webhook da Janela Digital (depen
 ## Próximo passo
 
 Fase 1b e o ponto 1 da fase 1 (estado e «no site») feitos. Falta, na fase 1, o incremental com `minDateAltered`, o registo/aviso dedicado e o travão dos 90%. Antes: ver o cron de 22/11 gravar os 370 sem erros e com `publicado` a 49.
+
+## Fase 2: resultado da medição (21/12, só leitura, 46 publicados)
+
+Premissas novas: a Web API **vai ser eliminada**; as fotos passam a ser gravadas no Supabase pelo portal do Miguel (fora da Web API). Medido
+com `GetRealestate` (219 campos) contra o que a Web API gravou.
+
+**Cobertura (a API nova dá o mesmo):** natureza, estado (`conditionTypeId`), quartos, áreas, fração, preços de venda/arrendamento, angariador
+(`brokerId`), data de criação, exclusividade (`exclusive` 0/1; vazio = regime aberto), certificação energética (`energyEfficiency` 1 A+, 3 B,
+5 C, 6 D, 7 E, 8 F, 10 Isento), conservação (`conservationId`), e 9 das 11 características (`features[].featureId` → `ListFeature.tag`, com `;`
+a separar tags). `portals` (website 8662) bate com `publicado` nos 46 e com `disponivel_na_api` nos 5 206. Concelho, freguesia e zona saem de
+`ListLocationById` (`level3`, `level4`, `level5`).
+
+**Diferenças a tratar (sem perda de dados):**
+- `titulo`/`descricao`: iguais depois de tirar símbolos e espaços (46/46); a Web API remove emojis, a API nova traz o texto cru. **Decidido a 21/12: tirar
+  no sync** (`imoveis_sync.sem_emojis`: emojis, `•` e `—` saem, `–` vira `-`; 46/46 iguais em título e descrição). Ligado só ao título de
+  `mapear_imovel_novo`; a descrição usa a mesma função quando a Fase 2 a passar a gravar. Se pedirem emojis, tira-se a função.
+- `casas_banho`, `num_pisos`: a API nova dá `0` onde a Web API dava vazio (normalizar 0 → vazio).
+- `morada`, `codigo_postal`: a API nova dá mais (39 e 34 de 46 estavam vazios); continuam fora do `CAMPOS_PUBLICOS`.
+- `varanda`/`terraco`: 2 imóveis com `true` na Web API e `false` nas `features` da API nova (a Web API deriva-os de outra regra); `area_bruta`: 1 de 46 difere.
+
+**Sem fonte na API nova (precisam de alternativa):**
+- `video_url` (22 imóveis) e `visita_virtual_url` (9): a API só dá `hasVideos`/`hasVirtualTour` booleanos, sem URL, e a especificação não tem endpoint
+  de vídeos nem de visitas virtuais. Alternativa: o portal do Miguel grava-os no Supabase como as fotos; até lá, o valor já gravado mantém-se
+  (o sync novo não lhes toca).
+- `destaque` (1 imóvel): as `tags` do imóvel não vêm na API nova. Alternativa: coluna editável no painel ou pelo portal.
+- `fotos`, `foto_principal`, `plantas`: a API nova só tem `firstMediaId` (sem URL) e não há endpoint de listagem. Alternativa já decidida: portal do Miguel.
+- `panoramic_url`: já vazio nos 46; sem impacto.
+
+**GPS (bloqueador aberto):** a API nova dá `gpsLat`/`gpsLon` sem o sinal `HasGPSLocation`. Nos 10 imóveis publicados com GPS real nos dois lados
+as coordenadas coincidem (≤15 m). Nos 34 sem GPS real na Web API, a API nova devolve uma coordenada: 24 passam o filtro `gps_fiavel`, 10 são
+centróide, 2 sem coordenada. Sem pino real de referência, os 24 só se confirmam vendo alguns no mapa do eGO.
+
+**Id e `RID`:** `imoveis.ego_id` (id da Web API) só serve à Web API (`inserir_lead_webapi`, `RID`; `EGO_CRIAR_LEAD_POR=webapi` é só o regresso) e ao CRM
+(`fetch_detail`, manual). Eliminada a Web API, `ego_id` deixa de ser alimentado; a criação de leads passa a ser só `InsertLead` (já em produção).

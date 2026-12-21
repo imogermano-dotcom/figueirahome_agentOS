@@ -685,12 +685,25 @@ def nomes_por_broker(api: dict[str, dict], existentes: dict[str, dict]) -> dict[
     return {bid: max(c, key=c.get) for bid, c in contagem.items()}
 
 
+_EMOJIS = re.compile("[\U0001F000-\U0001FAFF←-⇿•⌚-⏿■-◿☀-➿⤀-⥿⬀-⯿️‍⃣]+")
+
+
+def sem_emojis(texto: str | None) -> str | None:
+    """Título e descrição sem emojis, como a Web API os dava e o site os mostra (decisão de 21/12: a API nova traz o
+    texto cru do consultor; medido nos 46 publicados, iguais a menos dos símbolos e dos travessões). `m²`, `€`, `º` e acentos ficam."""
+    if not texto:
+        return None
+    texto = texto.replace("–", "-").replace("—", "")  # a Web API também troca – por - e tira —
+    limpo = re.sub(r"[ \t]{2,}", " ", _EMOJIS.sub("", texto))
+    return re.sub(r" *\n *", "\n", limpo).strip() or None
+
+
 def mapear_imovel_novo(item: dict, nomes: dict[int, str] | None = None) -> dict:
     """Linha nova para `imoveis`. **Sempre as mesmas chaves** (o upsert por lotes do PostgREST escreve NULL em tudo o
     que falta a algum registo) e `disponivel_na_api=False`: a coluna `publicado` é GENERATED e um Disponível com preço
     e `disponivel_na_api` verdadeiro apareceria no site sem estar publicado (o APA_5495 é Disponível a 100 000 €)."""
     nome = item.get("name")
-    titulo = (nome.get("PT-PT") if isinstance(nome, dict) else nome) or None
+    titulo = sem_emojis(nome.get("PT-PT") if isinstance(nome, dict) else nome)
     return {
         "imovel_ref": item["reference"].strip(),
         "disponibilidade": ESTADO_IMOVEL[item["realestateStatusId"]],

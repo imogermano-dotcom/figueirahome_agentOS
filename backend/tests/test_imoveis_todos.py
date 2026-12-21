@@ -83,6 +83,14 @@ def test_sem_valor_vira_none():
     assert r["quartos"] is None and r["casas_banho"] is None and r["titulo"] is None and r["area_util"] is None
 
 
+def test_sem_emojis_tira_so_os_simbolos():
+    assert sync.sem_emojis("🏡 T3 com 120 m² ✅ – 250 000 €  ⭐️") == "T3 com 120 m² - 250 000 €", "– vira -, como na Web API"
+    assert sync.sem_emojis("• Cozinha — equipada") == "Cozinha equipada", "• e — saem, como na Web API"
+    assert sync.sem_emojis("Moradia 3º andar, Água Nova\n📍 Buarcos\n") == "Moradia 3º andar, Água Nova\nBuarcos"
+    assert sync.sem_emojis("👍👨‍👩‍👧") is None and sync.sem_emojis(None) is None
+    assert sync.mapear_imovel_novo(_item(name={"PT-PT": "🏡 T2 em Teste"}))["titulo"] == "T2 em Teste"
+
+
 def test_todas_as_linhas_novas_tem_as_mesmas_chaves():
     """Chaves diferentes num upsert por lotes escrevem NULL nas outras linhas (custou 40 coordenadas a 12/08)."""
     a = sync.mapear_imovel_novo(_item(businesses=_venda(1)))
