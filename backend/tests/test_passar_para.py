@@ -20,6 +20,7 @@ from app.config import settings  # noqa: E402
     ("Tenho um apartamento para vender", "vender_ou_avaliar"),
     ("queria colocar a minha casa à venda", "vender_ou_avaliar"),
     ("Quero vender a minha casa para comprar uma moradia T2", "vender_ou_avaliar"),
+    ("Eu tenho uma no Saltadouro mas é muito grande Agora gostava de trocar por mais pequena", "vender_ou_avaliar"),
     ("Quero trabalhar convosco", "trabalhar"),
     ("Têm vagas de emprego?", "trabalhar"),
 ])
@@ -30,6 +31,7 @@ def test_frases_claras_passam(texto, destino):
 @pytest.mark.parametrize("texto", [
     "O imóvel está à venda?", "Quanto vale este apartamento", "Quero falar com um consultor imobiliário",
     "Não quero vender, quero comprar", "Procuro um T2 para comprar", "Quero comprar casa", "Tenho uma casa e quero comprar outra",
+    "Quero trocar de telefone", "Gostava de trocar a visita para sexta",
 ])
 def test_compradores_nao_passam(texto):
     assert guards.quer_passar_para(texto) is None

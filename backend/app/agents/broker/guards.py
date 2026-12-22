@@ -310,6 +310,7 @@ _QUER_VENDER = re.compile(
     r"[^.?!]{0,25}\b(vender|(colocar|p[ôo]r)\b[^.?!]{0,30}\b[àa] venda|arrendar (a|o)s? (minh|nossa|nosso)\w*)"
     r"|\btenho\b[^.?!]{0,50}\b(para|a) (vender|venda|arrendar)\b"
     r"|\b(herd(ei|[áa]mos)|herdou|herdaram)\b[^.?!]{0,60}\b(vender|venda)\b"
+    r"|\b(quer\w*|queria\w*|pretend\w*|gostaria de|gostava de|vou|vamos)\b[^.?!]{0,10}\btrocar\b[^.?!]{0,40}\bpor\b[^.?!]{0,15}\b(pequen|grand|nov|barat|menor|maior)\w*"  # «trocar por mais pequena» = vende a que tem
     r"|\bvender\b[^.?!]{0,12}\b(a|o|as|os) (minh|nossa|nosso)\w*\s*" + _IMOVEL, re.I)
 _NAO_VENDER = re.compile(r"\bn[ãa]o\b[^.?!]{0,20}\b(vender|venda|arrendar)\b", re.I)
 _QUER_TRABALHAR = re.compile(
