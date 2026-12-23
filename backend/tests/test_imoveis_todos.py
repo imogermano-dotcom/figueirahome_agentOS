@@ -98,6 +98,41 @@ def test_descricao_vem_em_pt_pt_e_sem_emojis():
     assert sync.mapear_imovel_novo(_item())["descricao"] is None
 
 
+def test_varanda_e_terraco_da_api_nova_contam_balcony_e_terrace():
+    """23/12: FH2482/FH2494/FH2546 só têm as tags `*_BALCONY`/`*_TERRACE`, sem `PROPERTY_HAS_*`."""
+    tag_de = sync.tags_por_feature([
+        {"id": 275, "tag": "PROPERTY_BOOL_BALCONY;CASASAPO_BALCONY_131072;BALCONY;SEARCH_HASBALCONY"},
+        {"id": 269, "tag": "PROPERTY_BOOL_TERRACE;FREE_SEARCH;TERRACE;SEARCH_HASTERRACE"},
+        {"id": 10, "tag": "PROPERTY_HAS_GARAGE"},
+        {"id": 11, "tag": "PROPERTY_HAS_BALCONY"},
+        {"id": 12, "tag": None},
+    ])
+    so_varanda = sync.caracteristicas_da_api_nova(_item(features=[{"featureId": 275}]), tag_de)
+    assert (so_varanda["varanda"], so_varanda["terraco"], so_varanda["garagem"]) == (True, False, False)
+    so_terraco = sync.caracteristicas_da_api_nova(_item(features=[{"featureId": 269}, {"featureId": 10}, {"featureId": 12}]), tag_de)
+    assert (so_terraco["varanda"], so_terraco["terraco"], so_terraco["garagem"]) == (False, True, True)
+    assert sync.caracteristicas_da_api_nova(_item(features=[{"featureId": 11}]), tag_de)["varanda"] is True, "a tag antiga continua a valer"
+    nada = sync.caracteristicas_da_api_nova(_item(), tag_de)
+    assert set(nada) == set(sync._FEATURE_BOOLS) and not any(nada.values()), "sem features: todas as colunas, a False"
+
+
+def test_localizacao_da_api_nova_pelos_niveis():
+    nomes = {1: "Figueira da Foz", 2: "Tavarede", 3: "Zona Alta"}
+    pedidos = []
+
+    def nome_de(i):
+        pedidos.append(i)
+        return nomes[i]
+
+    com_zona = sync.localizacao_da_api_nova({"level3": 1, "level4": 2, "level5": 3}, nome_de)
+    assert com_zona == {"concelho": "Figueira da Foz", "freguesia": "Tavarede", "zona": "Zona Alta"}
+    sem_zona = sync.localizacao_da_api_nova({"level3": 1, "level4": 2, "level5": None}, nome_de)
+    assert sem_zona == {"concelho": "Figueira da Foz", "freguesia": "Tavarede", "zona": None}
+    pedidos.clear()
+    assert sync.localizacao_da_api_nova({}, nome_de) == {"concelho": None, "freguesia": None, "zona": None}
+    assert pedidos == [], "sem nível não se pede nome"
+
+
 def test_todas_as_linhas_novas_tem_as_mesmas_chaves():
     """Chaves diferentes num upsert por lotes escrevem NULL nas outras linhas (custou 40 coordenadas a 12/08)."""
     a = sync.mapear_imovel_novo(_item(businesses=_venda(1)))

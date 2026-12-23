@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, ".")
 from app.db.supabase_client import get_supabase  # noqa: E402
 from app.integrations import ego_api as e  # noqa: E402
-from app.integrations.imoveis_sync import _FEATURE_BOOLS, _INT_SENTINEL, _preco_do_negocio, sem_emojis  # noqa: E402
+from app.integrations.imoveis_sync import _INT_SENTINEL, _preco_do_negocio, caracteristicas_da_api_nova, localizacao_da_api_nova, sem_emojis, tags_por_feature  # noqa: E402
 
 APP = 6429
 ap = argparse.ArgumentParser()
@@ -27,13 +27,9 @@ bd = q.in_("imovel_ref", refs_pedidas.split(",")).execute().data if refs_pedidas
 print("imóveis a comparar:", len(bd))
 
 feat = e._pedido("GET", "/realestate/Feature/ListFeature", params={"applicationId": APP})
-tag_de = {f["id"]: set((f.get("tag") or "").split(";")) for f in feat}
+tag_de = tags_por_feature(feat)
 naturezas = e.naturezas_de_imovel()
 
-
-# Na API nova a varanda/terraço trazem às vezes só as tags `BALCONY`/`TERRACE` (feature «Varandas» 275, «Terraço» 269,
-# `PROPERTY_BOOL_*`) e não `PROPERTY_HAS_*`, que é o que a Web API dava: contar as duas (FH2482, FH2494, FH2546, 23/12).
-_TAGS_API_NOVA = {"varanda": {"PROPERTY_HAS_BALCONY", "BALCONY"}, "terraco": {"PROPERTY_HAS_TERRACE", "TERRACE"}}
 
 
 def inteiro(v):  # a API dá 0 onde a Web API dava vazio (casas_banho, num_pisos): 0 conta como vazio
@@ -91,9 +87,6 @@ for l in bd:
         continue
     x = e._com_espera(lambda: e._pedido("GET", "/realestate/Realestate/GetRealestate", params={"realestateId": i["id"], "applicationId": APP}))
     pt = lambda d: (d.get("PT-PT") if isinstance(d, dict) else d) or None  # noqa: E731
-    tags = set()
-    for f in x.get("features") or []:
-        tags |= tag_de.get(f.get("featureId"), set())
     cmp("titulo", ref, txt_bd(l["titulo"]), texto(pt(x.get("name"))))
     cmp("descricao", ref, txt_bd(l["descricao"]), texto(pt(x.get("description"))))
     cmp("quartos", ref, l["quartos"], inteiro(x.get("rooms")) if x.get("rooms") else None)
@@ -110,13 +103,14 @@ for l in bd:
     cmp("angariador definido", ref, bool(l["angariador"]), x.get("brokerId") is not None)
     # localização: o `locationId` dá, em `level3`/`level4`/`level5`, os ids do concelho, da freguesia e da zona
     lv = e._com_espera(lambda: _niveis_de(x["locationId"])) if x.get("locationId") else {}
-    for campo, nivel in (("concelho", "level3"), ("freguesia", "level4"), ("zona", "level5")):
-        bdv, apiv = txt_bd(l[campo]), _nome_local(lv.get(nivel))
+    api_loc = localizacao_da_api_nova(lv, _nome_local)
+    for campo, apiv in api_loc.items():
+        bdv = txt_bd(l[campo])
         cmp(f"localizacao:{campo}", ref, (bdv or "").lower() or None, (apiv or "").lower() or None)
         if (bdv or "").lower() != (apiv or "").lower():
             pares[campo][(bdv, apiv)] += 1
-    for col, tag in _FEATURE_BOOLS.items():
-        cmp(f"feat:{col}", ref, bool(l[col]), bool(tags & _TAGS_API_NOVA.get(col, {tag})))
+    for col, valor in caracteristicas_da_api_nova(x, tag_de).items():
+        cmp(f"feat:{col}", ref, bool(l[col]), valor)
 
 print("\n== CAMPO A CAMPO (mais diferenças primeiro) ==")
 for c, (ok, ko) in sorted(res.items(), key=lambda kv: -len(kv[1][1])):

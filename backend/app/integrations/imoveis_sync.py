@@ -737,6 +737,36 @@ def no_site(item: dict) -> bool:
     return any(isinstance(p, dict) and p.get("websiteId") == _SITE_WEBSITE_ID for p in item.get("portals") or [])
 
 
+# Na API nova a varanda e o terraço trazem às vezes só as tags `BALCONY`/`TERRACE` (features «Varandas» 275 e «Terraço» 269, `PROPERTY_BOOL_*`)
+# e não as `PROPERTY_HAS_*` que a Web API dava: com só estas, FH2482, FH2494 e FH2546 perdiam a varanda ou o terraço (medido a 23/12).
+_TAGS_API_NOVA = {"varanda": {"PROPERTY_HAS_BALCONY", "BALCONY"}, "terraco": {"PROPERTY_HAS_TERRACE", "TERRACE"}}
+
+
+def tags_por_feature(lista_features: list[dict]) -> dict[int, set[str]]:
+    """`ListFeature` → {featureId: tags}; o campo `tag` separa várias com `;`."""
+    return {f["id"]: set((f.get("tag") or "").split(";")) for f in lista_features}
+
+
+def caracteristicas_da_api_nova(item: dict, tag_de: dict[int, set[str]]) -> dict[str, bool]:
+    """Os 11 booleanos de `_FEATURE_BOOLS` a partir das `features` do imóvel na API nova (para o corte da Web API; ainda não
+    ligado a nenhum sync). Todas as colunas saem sempre, a `False` quando a feature falta, como na Web API."""
+    tags: set[str] = set()
+    for f in item.get("features") or []:
+        tags |= tag_de.get(f.get("featureId"), set())
+    return {col: bool(tags & _TAGS_API_NOVA.get(col, {tag})) for col, tag in _FEATURE_BOOLS.items()}
+
+
+_NIVEIS_LOCALIZACAO = (("concelho", "level3"), ("freguesia", "level4"), ("zona", "level5"))
+
+
+def localizacao_da_api_nova(local: dict, nome_de) -> dict[str, str | None]:
+    """Concelho, freguesia e zona de um imóvel na API nova. `local` = o registo de `ListLocationById` do `locationId` do
+    imóvel (`level3`/`level4`/`level5` são ids de concelho, freguesia e zona; `level5` vem vazio sem zona) e `nome_de(id)`
+    resolve o nome pelo mesmo endpoint (`ego_api.localizacao`). Medido a 23/12: igual à Web API nos 45 publicados.
+    Ainda não ligado a nenhum sync (corte da Web API)."""
+    return {campo: (nome_de(local[nivel]) if local.get(nivel) else None) for campo, nivel in _NIVEIS_LOCALIZACAO}
+
+
 def planear_imoveis_todos(api: dict[str, dict], existentes: dict[str, dict], site_fiavel: bool | None = None) -> dict:
     """Decide o que fazer, sem tocar na BD (serve ao `dry`). `api` e `existentes` vão por `imovel_ref`.
 
