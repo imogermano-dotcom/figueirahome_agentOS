@@ -404,6 +404,7 @@ def test_validacao_crm_corre_depois_do_upsert(monkeypatch):
     monkeypatch.setattr(sync, "_existing_ego_ids", lambda d: _async({111}))
     monkeypatch.setattr(sync, "_flag_unpublished", _flag)
     monkeypatch.setattr(sync, "_existing_refs", lambda r: _async(set()))
+    monkeypatch.setattr(sync, "_gps_existente", lambda r: _async({}))
     monkeypatch.setattr(sync, "validar_disponibilidade_crm", _crm)
     monkeypatch.setattr(sync, "_log_execucao", _log)
 
@@ -460,6 +461,7 @@ def test_resumo_conta_as_visitas_virtuais(monkeypatch):
     monkeypatch.setattr(sync, "_existing_ego_ids", lambda d: _async(set()))
     monkeypatch.setattr(sync, "_flag_unpublished", lambda m: _async((0, [], [])))
     monkeypatch.setattr(sync, "_existing_refs", lambda r: _async(set()))
+    monkeypatch.setattr(sync, "_gps_existente", lambda r: _async({}))
     monkeypatch.setattr(sync, "_log_execucao", lambda t, r, d, o="manual": _async(None))
 
     resumo = asyncio.run(sync.sync_egorealestate_api())
@@ -488,6 +490,7 @@ def test_falha_do_detalhe_salta_o_imovel(monkeypatch):
     monkeypatch.setattr(sync, "_existing_ego_ids", lambda d: _async(set()))
     monkeypatch.setattr(sync, "_flag_unpublished", lambda m: _async((0, [], [])))
     monkeypatch.setattr(sync, "_existing_refs", lambda r: _async(set()))
+    monkeypatch.setattr(sync, "_gps_existente", lambda r: _async({}))
     monkeypatch.setattr(sync, "_log_execucao", lambda t, r, d, o="manual": _async(None))
 
     resumo = asyncio.run(sync.sync_egorealestate_api())
@@ -559,3 +562,18 @@ if __name__ == "__main__":
         if nome.startswith("test_"):
             fn()
             print(f"ok  {nome}")
+
+
+def test_preservar_gps_nao_apaga_o_pino_que_a_api_nova_preencheu():
+    """23/12: o sync da Web API (13:23) punha NULL nos 24 imóveis sem `HasGPSLocation` e apagava o GPS fiável das 06:47."""
+    registos = [
+        {"imovel_ref": "A", "latitude": None, "longitude": None},          # sem pino da Web API, a BD tem um: mantém
+        {"imovel_ref": "B", "latitude": None, "longitude": None},          # sem pino em lado nenhum: continua vazio
+        {"imovel_ref": "C", "latitude": 40.2, "longitude": -8.8},          # pino real da Web API: ganha à BD
+    ]
+    n = sync.preservar_gps(registos, {"A": (40.1, -8.9), "C": (1.0, 2.0)})
+    assert n == 1
+    assert (registos[0]["latitude"], registos[0]["longitude"]) == (40.1, -8.9)
+    assert (registos[1]["latitude"], registos[1]["longitude"]) == (None, None)
+    assert (registos[2]["latitude"], registos[2]["longitude"]) == (40.2, -8.8)
+    assert all("latitude" in r and "longitude" in r for r in registos), "as chaves ficam em todos os registos (upsert por lotes)"

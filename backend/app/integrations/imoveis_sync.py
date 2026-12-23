@@ -259,6 +259,29 @@ async def _existing_refs(refs: list[str]) -> set[str]:
     return {r["imovel_ref"] for r in resp.data}
 
 
+async def _gps_existente(refs: list[str]) -> dict[str, tuple[float, float]]:
+    def _fetch():
+        return get_supabase().table("imoveis").select("imovel_ref,latitude,longitude").in_("imovel_ref", refs).execute()
+
+    resp = await _run(_fetch)
+    return {r["imovel_ref"]: (r["latitude"], r["longitude"]) for r in resp.data if r["latitude"] is not None and r["longitude"] is not None}
+
+
+def preservar_gps(records: list[dict], gps_atual: dict[str, tuple[float, float]]) -> int:
+    """A Web API só dá GPS com `HasGPSLocation` e escreve a chave sempre (`_map_property`); sem o flag o upsert punha NULL
+    e **apagava o pino que o sync da API nova (06:47, só coordenadas fiáveis) tinha preenchido**: os 24 imóveis publicados
+    sem pino real enchiam às 06:47 e esvaziavam às 13:23 (23/12). Sem GPS novo da Web API, mantém-se o que a BD já tem;
+    centróides já não há (limpos a 21/11), por isso o que lá está é real ou fiável. Devolve quantos registos preservou.
+    Contrapartida: um pino que o eGO retire deixa de limpar a BD (a API nova só preenche vazios)."""
+    n = 0
+    for r in records:
+        atual = gps_atual.get(r["imovel_ref"])
+        if r.get("latitude") is None and r.get("longitude") is None and atual:
+            r["latitude"], r["longitude"] = atual
+            n += 1
+    return n
+
+
 async def _existing_ego_ids(disponibilidades: set[str]) -> set[int]:
     """ego_ids que **nós** achávamos publicados — `publicado = true`, e nada mais.
 
@@ -1313,6 +1336,7 @@ async def sync_egorealestate_api(origem: str = "manual") -> dict:
     extras_por_ref = {ref: extras_por_ego_id.get(r["ego_id"], {}) for ref, r in by_ref.items()}
     refs = list(by_ref)
     existentes = await _existing_refs(refs)
+    preservar_gps(records, await _gps_existente(refs))
 
     def _upsert():
         return get_supabase().table("imoveis").upsert(records, on_conflict="imovel_ref").execute()
