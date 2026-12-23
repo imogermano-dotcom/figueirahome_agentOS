@@ -84,7 +84,8 @@ def cmp(campo, ref, bdv, apiv):
 
 for l in bd:
     ref = l["imovel_ref"]
-    i = e._com_espera(lambda: e.imovel(ref))  # 429: espera e repete
+    # o registo que o sync escolhe quando a ref tem vários (`um_por_referencia`: ativo, `lastUpdate` mais recente); 429: espera e repete
+    i = e.um_por_referencia(e._com_espera(lambda: e.registos_das_referencias([ref]))).get(ref)
     if not i:
         res["(sem registo na API nova)"][1].append(ref)
         continue

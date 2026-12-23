@@ -135,8 +135,9 @@ a separar tags). `portals` (website 8662) bate com `publicado` nos 46 e com `dis
 - `morada`, `codigo_postal`: a API nova dá mais (39 e 34 de 46 estavam vazios); continuam fora do `CAMPOS_PUBLICOS`.
 - `varanda`/`terraco`: **resolvido a 23/12.** Os 3 imóveis (FH2482, FH2494, FH2546) têm as features «Varandas» (275) e «Terraço» (269) na API nova, mas com
   as tags `PROPERTY_BOOL_BALCONY;…;BALCONY` e `PROPERTY_BOOL_TERRACE;…;TERRACE`, sem `PROPERTY_HAS_*`. O sync novo tem de contar `BALCONY`/`TERRACE` além das
-  `PROPERTY_HAS_*` (feito no relatório; falta no sync, com teste). `area_bruta`: 1 de 45 difere (FH2460 4D, ref duplicada).
-- **Relatório de diferenças** (`backend/scripts/relatorio_diferencas_api_nova.py`, só leitura, 45 publicados, 23/12): 1 diferença em 1 imóvel (a `area_bruta` do FH2460 4D).
+  `PROPERTY_HAS_*` (feito no relatório; falta no sync, com teste). `area_bruta`: **resolvido a 23/12**, era o relatório: o FH2460 4D tem 2 registos na API (136,9 e 140,1 m²) e o relatório lia o primeiro; o sync já escolhe
+  o ativo de `lastUpdate` mais recente (`um_por_referencia`, 140,1 = o da BD) e o relatório passou a fazer o mesmo.
+- **Relatório de diferenças** (`backend/scripts/relatorio_diferencas_api_nova.py`, só leitura, 45 publicados, 23/12): 0 diferenças em 45 imóveis (campos, características e localização).
 - **Localização (23/12): 45/45 iguais.** `GetRealestate.locationId` → `ListLocationById` dá `level3` (concelho), `level4` (freguesia) e `level5` (zona, vazia quando
   a BD a tem vazia); cada id resolve-se pelo mesmo endpoint. O sync novo ainda não a grava (a Fase 1b só preenche vazios): passa a gravar-se no corte, com teste.
 
