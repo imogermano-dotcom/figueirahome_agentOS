@@ -91,6 +91,13 @@ def test_sem_emojis_tira_so_os_simbolos():
     assert sync.mapear_imovel_novo(_item(name={"PT-PT": "🏡 T2 em Teste"}))["titulo"] == "T2 em Teste"
 
 
+def test_descricao_vem_em_pt_pt_e_sem_emojis():
+    d = {"PT-PT": "✅ Moradia com jardim\n• Garagem — 2 carros", "EN-GB": "House"}
+    assert sync.mapear_imovel_novo(_item(description=d))["descricao"] == "Moradia com jardim\nGaragem 2 carros"
+    assert sync.mapear_imovel_novo(_item(description="Texto simples"))["descricao"] == "Texto simples"
+    assert sync.mapear_imovel_novo(_item())["descricao"] is None
+
+
 def test_todas_as_linhas_novas_tem_as_mesmas_chaves():
     """Chaves diferentes num upsert por lotes escrevem NULL nas outras linhas (custou 40 coordenadas a 12/08)."""
     a = sync.mapear_imovel_novo(_item(businesses=_venda(1)))

@@ -702,8 +702,11 @@ def mapear_imovel_novo(item: dict, nomes: dict[int, str] | None = None) -> dict:
     """Linha nova para `imoveis`. **Sempre as mesmas chaves** (o upsert por lotes do PostgREST escreve NULL em tudo o
     que falta a algum registo) e `disponivel_na_api=False`: a coluna `publicado` é GENERATED e um Disponível com preço
     e `disponivel_na_api` verdadeiro apareceria no site sem estar publicado (o APA_5495 é Disponível a 100 000 €)."""
-    nome = item.get("name")
-    titulo = sem_emojis(nome.get("PT-PT") if isinstance(nome, dict) else nome)
+    def pt(campo):  # `name` e `description` vêm por língua: {"PT-PT": ...}
+        v = item.get(campo)
+        return sem_emojis(v.get("PT-PT") if isinstance(v, dict) else v)
+
+    titulo = pt("name")
     return {
         "imovel_ref": item["reference"].strip(),
         "disponibilidade": ESTADO_IMOVEL[item["realestateStatusId"]],
@@ -713,6 +716,7 @@ def mapear_imovel_novo(item: dict, nomes: dict[int, str] | None = None) -> dict:
         "data_criacao": _data(item.get("createDate")),
         "data_alteracao": _data(item.get("lastUpdate")),
         "titulo": titulo,
+        "descricao": pt("description"),
         "quartos": _inteiro(item.get("rooms")),
         "casas_banho": _inteiro(item.get("bathrooms")),
         "area_util": item.get("nettArea") or None,

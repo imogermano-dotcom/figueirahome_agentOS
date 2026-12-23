@@ -129,10 +129,14 @@ a separar tags). `portals` (website 8662) bate com `publicado` nos 46 e com `dis
 **Diferenças a tratar (sem perda de dados):**
 - `titulo`/`descricao`: iguais depois de tirar símbolos e espaços (46/46); a Web API remove emojis, a API nova traz o texto cru. **Decidido a 21/12: tirar
   no sync** (`imoveis_sync.sem_emojis`: emojis, `•` e `—` saem, `–` vira `-`; 46/46 iguais em título e descrição). Ligado só ao título de
-  `mapear_imovel_novo`; a descrição usa a mesma função quando a Fase 2 a passar a gravar. Se pedirem emojis, tira-se a função.
+  `mapear_imovel_novo`; **a 23/12 a descrição (`description["PT-PT"]`) passou pela mesma função nos imóveis novos** (só inserção: nos
+  existentes a Web API continua a escrever `descricao`; passa à API nova no corte). Se pedirem emojis, tira-se a função.
 - `casas_banho`, `num_pisos`: a API nova dá `0` onde a Web API dava vazio (normalizar 0 → vazio).
 - `morada`, `codigo_postal`: a API nova dá mais (39 e 34 de 46 estavam vazios); continuam fora do `CAMPOS_PUBLICOS`.
-- `varanda`/`terraco`: 2 imóveis com `true` na Web API e `false` nas `features` da API nova (a Web API deriva-os de outra regra); `area_bruta`: 1 de 46 difere.
+- `varanda`/`terraco`: **resolvido a 23/12.** Os 3 imóveis (FH2482, FH2494, FH2546) têm as features «Varandas» (275) e «Terraço» (269) na API nova, mas com
+  as tags `PROPERTY_BOOL_BALCONY;…;BALCONY` e `PROPERTY_BOOL_TERRACE;…;TERRACE`, sem `PROPERTY_HAS_*`. O sync novo tem de contar `BALCONY`/`TERRACE` além das
+  `PROPERTY_HAS_*` (feito no relatório; falta no sync, com teste). `area_bruta`: 1 de 45 difere (FH2460 4D, ref duplicada).
+- **Relatório de diferenças** (`backend/scripts/relatorio_diferencas_api_nova.py`, só leitura, 45 publicados, 23/12): 1 diferença em 1 imóvel (a `area_bruta` do FH2460 4D).
 
 **Sem fonte na API nova (precisam de alternativa):**
 - `video_url` (22 imóveis) e `visita_virtual_url` (9): a API só dá `hasVideos`/`hasVirtualTour` booleanos, sem URL, e a especificação não tem endpoint
