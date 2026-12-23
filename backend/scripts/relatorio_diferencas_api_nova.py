@@ -53,6 +53,26 @@ def txt_bd(v):
 
 
 res = collections.defaultdict(lambda: [0, []])  # campo -> [iguais, refs que diferem]
+pares = collections.defaultdict(collections.Counter)  # localização: (BD, API) -> n
+
+_niveis: dict[int, dict] = {}
+_nomes_loc: dict[int, str | None] = {}
+
+
+def _nome_local(loc_id):
+    if not loc_id:
+        return None
+    if loc_id not in _nomes_loc:
+        _nomes_loc[loc_id] = e._com_espera(lambda: e.localizacao(loc_id))[0]
+    return _nomes_loc[loc_id]
+
+
+def _niveis_de(loc_id):  # `ListLocationById`: um id por pedido, com cache (poucas zonas distintas)
+    if loc_id not in _niveis:
+        d = e._pedido("GET", "/metadata/Location/ListLocationById", params={"locationIds": loc_id})
+        _niveis[loc_id] = d[0] if d else {}
+    return _niveis[loc_id]
+
 
 
 def cmp(campo, ref, bdv, apiv):
@@ -87,11 +107,22 @@ for l in bd:
     cmp("natureza", ref, l["natureza"], naturezas.get(x.get("natureTypeId")))
     cmp("data_criacao", ref, str(l["data_criacao"] or "")[:10] or None, (x.get("createDate") or "")[:10] or None)
     cmp("angariador definido", ref, bool(l["angariador"]), x.get("brokerId") is not None)
+    # localização: o `locationId` dá, em `level3`/`level4`/`level5`, os ids do concelho, da freguesia e da zona
+    lv = e._com_espera(lambda: _niveis_de(x["locationId"])) if x.get("locationId") else {}
+    for campo, nivel in (("concelho", "level3"), ("freguesia", "level4"), ("zona", "level5")):
+        bdv, apiv = txt_bd(l[campo]), _nome_local(lv.get(nivel))
+        cmp(f"localizacao:{campo}", ref, (bdv or "").lower() or None, (apiv or "").lower() or None)
+        if (bdv or "").lower() != (apiv or "").lower():
+            pares[campo][(bdv, apiv)] += 1
     for col, tag in _FEATURE_BOOLS.items():
         cmp(f"feat:{col}", ref, bool(l[col]), bool(tags & _TAGS_API_NOVA.get(col, {tag})))
 
 print("\n== CAMPO A CAMPO (mais diferenças primeiro) ==")
 for c, (ok, ko) in sorted(res.items(), key=lambda kv: -len(kv[1][1])):
     print(f"{c:26} iguais {ok:3} | diferem {len(ko):3}", ("-> " + ", ".join(sorted(ko)[:12]) + (" ..." if len(ko) > 12 else "")) if ko else "")
+for campo, c in pares.items():
+    print(f"\nlocalização/{campo}: (BD, API) -> imóveis")
+    for par, n in c.most_common(10):
+        print("   ", n, par)
 total = sum(len(v[1]) for v in res.values())
 print(f"\ntotal de diferenças: {total} em {len({r for v in res.values() for r in v[1]})} imóveis")

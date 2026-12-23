@@ -137,6 +137,8 @@ a separar tags). `portals` (website 8662) bate com `publicado` nos 46 e com `dis
   as tags `PROPERTY_BOOL_BALCONY;…;BALCONY` e `PROPERTY_BOOL_TERRACE;…;TERRACE`, sem `PROPERTY_HAS_*`. O sync novo tem de contar `BALCONY`/`TERRACE` além das
   `PROPERTY_HAS_*` (feito no relatório; falta no sync, com teste). `area_bruta`: 1 de 45 difere (FH2460 4D, ref duplicada).
 - **Relatório de diferenças** (`backend/scripts/relatorio_diferencas_api_nova.py`, só leitura, 45 publicados, 23/12): 1 diferença em 1 imóvel (a `area_bruta` do FH2460 4D).
+- **Localização (23/12): 45/45 iguais.** `GetRealestate.locationId` → `ListLocationById` dá `level3` (concelho), `level4` (freguesia) e `level5` (zona, vazia quando
+  a BD a tem vazia); cada id resolve-se pelo mesmo endpoint. O sync novo ainda não a grava (a Fase 1b só preenche vazios): passa a gravar-se no corte, com teste.
 
 **Sem fonte na API nova (precisam de alternativa):**
 - `video_url` (22 imóveis) e `visita_virtual_url` (9): a API só dá `hasVideos`/`hasVirtualTour` booleanos, sem URL, e a especificação não tem endpoint
