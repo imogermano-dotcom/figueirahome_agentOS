@@ -155,3 +155,11 @@ centróide, 2 sem coordenada. Sem pino real de referência, os 24 só se confirm
 
 **Id e `RID`:** `imoveis.ego_id` (id da Web API) só serve à Web API (`inserir_lead_webapi`, `RID`; `EGO_CRIAR_LEAD_POR=webapi` é só o regresso) e ao CRM
 (`fetch_detail`, manual). Eliminada a Web API, `ego_id` deixa de ser alimentado; a criação de leads passa a ser só `InsertLead` (já em produção).
+
+**GPS: a Web API apagava o que a API nova preenchia (descoberto e corrigido a 23/12, provado a 24/12).** O `morada_gps` das 06:47 enchia as
+coordenadas (43 a 45 «atualizados» por dia, de 17 a 23/12), mas o sync da Web API das 13:23 grava `latitude`/`longitude` sempre, e a `None` nos
+imóveis sem `HasGPSLocation`: apagava-as. Por isso só 9 dos 45 publicados tinham GPS, embora as 24 coordenadas confirmadas à mão estivessem em
+`gps_fiavel`. Correção `preservar_gps` (commit `15f9939`, deploy v330): antes do upsert da Web API, quem não tem pino real mantém a coordenada que já
+está na BD; um pino real da Web API continua a ganhar. Compromisso aceite: um pino removido no eGO já não limpa a BD. Prova a 24/12, depois do
+sync das 13:23: 33 de 45 publicados com GPS (eram 9) e as 24 mantidas. Os 12 restantes só têm centróide, que o `morada_gps` recusa de propósito.
+**Para o corte:** o sync novo (`ListRealestateByPage`) tem de manter esta regra (nunca escrever `None` por cima de uma coordenada), ou o problema volta.
