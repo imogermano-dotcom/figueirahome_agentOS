@@ -1,6 +1,6 @@
 # Escalada por imóvel e lead do WhatsApp (pedido #20, etapa de 14/12)
 
-Estado: **plano, sem código**. Falta a confirmação do Miguel nos pontos da secção «Por confirmar».
+Estado: **Fase A em código (29/12), por commitar e deployar** (`imovel_citado`, `destinos_da_escalada`, `cc_diretor`, dedup por imóvel; 1440 testes). Assumido até o Miguel responder: cópia = `NOTIFICACOES_PARA` completo; só referências `FH…` escritas no texto, o 1.º imóvel citado (vários imóveis e «a casa da rua X» ficam de fora; `contactos.imovel_ref` da lead Meta também). **Fase B (lead no eGO) sem código**; falta a resposta do Miguel ao gatilho e às restantes perguntas da secção «Por confirmar».
 
 ## Problema
 

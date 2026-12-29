@@ -24,7 +24,7 @@ def escalar(monkeypatch):
     monkeypatch.setattr(tools, "_inserir_tarefa", registo["tarefas"].append)
     monkeypatch.setattr(
         tools, "notificar",
-        lambda assunto, corpo, imovel_ref=None, para_extra=None: registo["avisos"].append((assunto, corpo, imovel_ref)),
+        lambda assunto, corpo, imovel_ref=None, para_extra=None, cc_diretor=False: registo["avisos"].append((assunto, corpo, imovel_ref)),
     )
 
     async def _sem_cliente(**kwargs):
@@ -69,7 +69,7 @@ def test_escalar_motivo_diferente_nao_e_bloqueado(escalar, monkeypatch):
     chamado_com = []
     monkeypatch.setattr(
         tools, "_tarefa_ja_registada",
-        lambda conversa_id, tipo, coluna, valor: chamado_com.append(valor) or valor == "entrevista de recrutamento",
+        lambda conversa_id, tipo, coluna, valor, imovel_ref=None: chamado_com.append(valor) or valor == "entrevista de recrutamento",
     )
     chamar, registo = escalar
 

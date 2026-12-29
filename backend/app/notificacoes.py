@@ -19,6 +19,7 @@ Duas decisões que se mantêm de antes:
 """
 
 import logging
+import re
 
 import httpx
 
@@ -148,15 +149,50 @@ def configurado() -> bool:
     return bool(settings.resend_api_key and settings.resend_remetente and destinatarios())
 
 
+_REF_NO_TEXTO = re.compile(r"\bFH\s?(\d{3,5}(?:_[A-Za-z0-9]+)?)\b", re.IGNORECASE)
+
+
+def imovel_citado(*textos: str | None) -> str | None:
+    """Referência `FH…` escrita nos textos que exista em `imoveis` (nunca se grava uma inventada), ou None. Pedido #20, 14/12:
+    a escalada de «quero que a consultora me ligue sobre o FH2586» ficava sem `imovel_ref` e o email ia a todas as consultoras.
+    ponytail: só o 1.º imóvel citado e só por referência; vários imóveis na mesma mensagem e «a casa da rua X» ficam para depois."""
+    candidatas = list(dict.fromkeys(f"FH{m.upper()}" for t in textos for m in _REF_NO_TEXTO.findall(t or "")))
+    if not candidatas:
+        return None
+    from app.db.supabase_client import get_supabase
+
+    try:
+        existem = {r["imovel_ref"] for r in
+                   get_supabase().table("imoveis").select("imovel_ref").in_("imovel_ref", candidatas).execute().data or []}
+    except Exception:
+        logger.exception("Falha a validar a referência citada")
+        return None
+    return next((c for c in candidatas if c in existem), None)
+
+
+def destinos_da_escalada(imovel_ref: str | None, ligacao: dict) -> tuple[list[str], bool, str | None]:
+    """`(para_extra, cc_diretor, nota)` do email de uma escalada (pedido #20, 14/12). Com imóvel: só a consultora dele e o diretor
+    em cópia, tenha o telefone as oportunidades que tiver. Sem imóvel: as consultoras das OPs do telefone só se for uma; com
+    várias vai só ao diretor, que decide."""
+    if imovel_ref:
+        return [], True, None
+    if len(ligacao.get("nomes") or []) > 1:
+        return [], False, ("Sem imóvel identificado e o telefone tem oportunidades de mais de uma consultora: "
+                           "o aviso vai só ao diretor, que decide a quem passa.")
+    return ligacao.get("emails") or [], False, None
+
+
 def notificar(
     assunto: str, corpo: str, imovel_ref: str | None = None, para_extra: list[str] | None = None,
+    cc_diretor: bool = False,
 ) -> None:
     """Manda o aviso. Engole tudo o que corra mal — ver docstring do módulo.
 
     Com `imovel_ref`, acrescenta a consultora que angariou esse imóvel aos
     destinatários. Sem ele, ou sem mapeamento, vai só ao director comercial — e
     o corpo diz porquê, para se ver que falta um dado em vez de parecer que o
-    sistema ignorou alguém.
+    sistema ignorou alguém. Com `cc_diretor` e consultora com email, o aviso vai à consultora
+    e a lista do diretor passa a cópia; sem consultora com email, vai ao diretor como sempre.
     """
     if not configurado():
         logger.debug("Notificações desligadas (sem API key do Resend ou destinatário).")
@@ -164,11 +200,14 @@ def notificar(
 
     para = list(destinatarios())
     para += [e for e in (para_extra or []) if e not in para]
+    cc: list[str] = []
     if imovel_ref:
         email, motivo = _consultor_do_imovel(imovel_ref)
         if email:
             corpo += f"\n\nConsultor do imóvel {imovel_ref}: {motivo} <{email}>"
-            if email not in para:  # o director pode ser o angariador
+            if cc_diretor:
+                cc, para = [e for e in para if e != email], [email]
+            elif email not in para:  # o director pode ser o angariador
                 para.append(email)
         else:
             corpo += f"\n\nSem consultor atribuído — {motivo}."
@@ -180,6 +219,7 @@ def notificar(
             json={
                 "from": settings.resend_remetente,
                 "to": para,
+                **({"cc": cc} if cc else {}),
                 "subject": assunto,
                 "text": corpo,
             },

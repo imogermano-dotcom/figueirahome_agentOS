@@ -5,6 +5,7 @@ Telefones de teste: `912345678`. Sem rede: Supabase e `notificar` são duplos.
 
 import asyncio
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -84,8 +85,9 @@ def escalar(monkeypatch):
     monkeypatch.setattr(tools, "_inserir_tarefa", registo["tarefas"].append)
     monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda *a: False)
     monkeypatch.setattr(tools, "_angariador_do_imovel", lambda ref: "Carla Teste" if ref == "FH0001" else None)
-    monkeypatch.setattr(tools, "notificar", lambda assunto, corpo, imovel_ref=None, para_extra=None:
-                        registo["avisos"].append((assunto, corpo, imovel_ref, para_extra)))
+    registo["cc"] = []
+    monkeypatch.setattr(tools, "notificar", lambda assunto, corpo, imovel_ref=None, para_extra=None, cc_diretor=False:
+                        registo["cc"].append(cc_diretor) or registo["avisos"].append((assunto, corpo, imovel_ref, para_extra)))
 
     async def _sem_cliente(**kw):
         return None
@@ -109,7 +111,8 @@ def test_escalada_sem_imovel_avisa_as_consultoras_das_oportunidades_do_telefone(
     chamar, registo = escalar
     chamar(LIGACAO)
     (assunto, corpo, imovel, para_extra), = registo["avisos"]
-    assert para_extra == ["ana@example.com", "bia@example.com"] and imovel is None
+    assert para_extra == [] and imovel is None and registo["cc"] == [False], "duas consultoras e sem imóvel: só o diretor"
+    assert "só ao diretor" in corpo
     assert "Amanhã pelas 18:30" in corpo and "912345678" in corpo, "a mensagem tal e qual e o telefone"
     assert "CAP_1 (imóvel APA_1) — Ana Teste" in corpo and "CAP_2" in corpo
     assert "Conversa: conv-1" in corpo and "Matilde" in corpo
@@ -121,7 +124,7 @@ def test_com_imovel_o_responsavel_da_tarefa_continua_a_ser_o_do_imovel(escalar):
     chamar, registo = escalar
     chamar(LIGACAO, imovel_ref="FH0001")
     assert registo["tarefas"][0]["responsavel"] == "Carla Teste"
-    assert registo["avisos"][0][2] == "FH0001" and registo["avisos"][0][3] == ["ana@example.com", "bia@example.com"]
+    assert registo["avisos"][0][2] == "FH0001" and registo["avisos"][0][3] == [] and registo["cc"] == [True], "com imóvel: só a consultora dele, diretor em cópia"
 
 
 def test_sem_oportunidades_o_aviso_vai_so_ao_diretor_como_antes(escalar):
@@ -139,8 +142,7 @@ def test_atualizacao_da_escalada_tambem_avisa_as_consultoras(escalar, monkeypatc
     chamar(LIGACAO, resumo="Afinal pode ser às 19:00")
     (assunto, corpo, _, para_extra), = registo["avisos"]
     assert "Atualização da escalada" in assunto and "19:00" in corpo and "CAP_1" in corpo
-    assert para_extra == ["ana@example.com", "bia@example.com"]
-    assert registo["tarefas"] == []
+    assert para_extra == [] and registo["tarefas"] == []
 
 
 def test_toda_a_escalada_sai_urgente_na_tarefa_e_no_email(escalar, monkeypatch):
@@ -190,7 +192,7 @@ def test_atualizacao_leva_o_aviso_tambem_procura_comprar(escalar, monkeypatch):
     chamar, registo = escalar
     vistos = {}
     monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda *a: True)
-    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo: vistos.update(resumo=resumo) or True)
+    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo, imovel_ref=None: vistos.update(resumo=resumo) or True)
     chamar(SEM, resumo="Quer também comprar", tambem_procura_comprar="T3 até 250 000 €")
     assert vistos["resumo"] == "Quer também comprar\nTambém procura comprar: T3 até 250 000 €"
     assert "Também procura comprar: T3 até 250 000 €" in registo["avisos"][0][1]
@@ -201,8 +203,8 @@ def test_voz_segunda_escalada_com_outro_motivo_atualiza_a_tarefa_em_vez_de_criar
     chamar, registo = escalar
     vistos = {}
     monkeypatch.setattr(tools, "_motivo_da_escalada_pendente", lambda conversa: "contacto solicitado")
-    monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda conversa, tipo, col, valor: vistos.update(valor=valor) or True)
-    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo: vistos.update(motivo=motivo, resumo=resumo) or True)
+    monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda conversa, tipo, col, valor, imovel_ref=None: vistos.update(valor=valor) or True)
+    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo, imovel_ref=None: vistos.update(motivo=motivo, resumo=resumo) or True)
     monkeypatch.setattr(tools, "consultoras_do_telefone", lambda tel: SEM)
     inputs = {"telefone": "912345678", "motivo": "procura de moradia", "resumo": "T4 até 250 mil"}
     asyncio.run(tools._escalar_para_humano(inputs, {**CONTEXTO, "canal": "voz"}))
@@ -305,8 +307,61 @@ def test_voz_atualizacao_depois_da_rede_leva_o_bloco_do_imovel(escalar, monkeypa
     vistos = {}
     monkeypatch.setattr(tools, "_motivo_da_escalada_pendente", lambda conversa: "angariação — quer vender ou avaliar")
     monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda *a: True)
-    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo: vistos.update(resumo=resumo) or True)
+    monkeypatch.setattr(tools, "_atualizar_escalada", lambda conversa, motivo, resumo, imovel_ref=None: vistos.update(resumo=resumo) or True)
     monkeypatch.setattr(tools, "consultoras_do_telefone", lambda tel: SEM)
     inputs = {"telefone": "912345678", "motivo": "angariação — quer vender ou avaliar", "resumo": "Ana, quer vender", "tipo_imovel": "apartamento T2", "zona_imovel": "Buarcos"}
     asyncio.run(tools._escalar_para_humano(inputs, {**CONTEXTO, "canal": "voz"}))
     assert "Tipo:           apartamento T2" in vistos["resumo"] and "Buarcos" in vistos["resumo"] and vistos["resumo"].endswith("Ana, quer vender")
+
+
+# ── Imóvel e destinatários da escalada (pedido #20, etapa de 14/12) ───────────
+
+def test_imovel_citado_so_vale_se_existir_em_imoveis(monkeypatch):
+    class _Q:
+        def __init__(self, refs): self.refs = refs
+        def select(self, *a): return self
+        def in_(self, col, lista): self.pedidas = lista; return self
+        def execute(self): return SimpleNamespace(data=[{"imovel_ref": r} for r in self.refs if r in self.pedidas])
+
+    monkeypatch.setattr("app.db.supabase_client.get_supabase", lambda: SimpleNamespace(table=lambda n: _Q(["FH2586", "FH2483_A"])))
+    assert notificacoes.imovel_citado("Quero que a consultora me ligue sobre o fh2586") == "FH2586"
+    assert notificacoes.imovel_citado("e o FH 2586?") == "FH2586"
+    assert notificacoes.imovel_citado("o FH2483_A está livre?") == "FH2483_A"
+    assert notificacoes.imovel_citado("FH9999 e depois FH2586") == "FH2586", "a inventada salta-se"
+    assert notificacoes.imovel_citado("FH9999") is None and notificacoes.imovel_citado("sem referência", None) is None
+
+
+def test_destinos_da_escalada():
+    uma = {"nomes": ["Ana"], "emails": ["ana@example.com"]}
+    assert notificacoes.destinos_da_escalada("FH0001", LIGACAO) == ([], True, None), "com imóvel, as OPs não contam"
+    assert notificacoes.destinos_da_escalada(None, uma) == (["ana@example.com"], False, None)
+    extra, cc, nota = notificacoes.destinos_da_escalada(None, LIGACAO)
+    assert extra == [] and cc is False and "só ao diretor" in nota
+    assert notificacoes.destinos_da_escalada(None, SEM) == ([], False, None)
+
+
+def test_notificar_com_cc_manda_a_consultora_e_o_diretor_em_copia(monkeypatch):
+    enviado = {}
+    monkeypatch.setattr(notificacoes, "configurado", lambda: True)
+    monkeypatch.setattr(notificacoes, "destinatarios", lambda: ["dir@example.com"])
+    monkeypatch.setattr(notificacoes, "_consultor_do_imovel", lambda ref: ("ana@example.com", "Ana Teste"))
+    monkeypatch.setattr(notificacoes.httpx, "post", lambda url, **kw: enviado.update(kw["json"]) or SimpleNamespace(raise_for_status=lambda: None))
+    notificacoes.notificar("x", "corpo", "FH0001", cc_diretor=True)
+    assert enviado["to"] == ["ana@example.com"] and enviado["cc"] == ["dir@example.com"]
+    enviado.clear()
+    notificacoes.notificar("x", "corpo", "FH0001")  # sem cc_diretor: como antes, todos em «to»
+    assert enviado["to"] == ["dir@example.com", "ana@example.com"] and "cc" not in enviado
+    enviado.clear()
+    monkeypatch.setattr(notificacoes, "_consultor_do_imovel", lambda ref: (None, "sem angariador"))
+    notificacoes.notificar("x", "corpo", "FH0001", cc_diretor=True)  # sem consultora com email: vai ao diretor
+    assert enviado["to"] == ["dir@example.com"] and "cc" not in enviado
+
+
+def test_escalada_deduz_o_imovel_do_texto_e_dedup_por_imovel(escalar, monkeypatch):
+    chamar, registo = escalar
+    pedidos = []
+    monkeypatch.setattr(tools, "imovel_citado", lambda *t: "FH0001")
+    monkeypatch.setattr(tools, "_tarefa_ja_registada", lambda conversa, tipo, col, valor, imovel_ref=None: pedidos.append(imovel_ref) or False)
+    chamar(LIGACAO, resumo="Quero que a consultora me ligue sobre o FH0001")
+    assert pedidos == ["FH0001"] and registo["tarefas"][0]["imovel_ref"] == "FH0001"
+    assert registo["avisos"][0][2] == "FH0001" and registo["cc"] == [True]

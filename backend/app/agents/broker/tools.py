@@ -29,7 +29,9 @@ from app.agents.broker.guards import (
 from app.config import settings
 from app.db.supabase_client import get_supabase
 from app.models.lead import ESTADOS_FECHADOS
-from app.notificacoes import consultoras_do_telefone, notificar, responsavel_principal, texto_das_consultoras
+from app.notificacoes import (
+    consultoras_do_telefone, destinos_da_escalada, imovel_citado, notificar, responsavel_principal, texto_das_consultoras,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -989,6 +991,8 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
     telefone = normalizar_telefone(inputs.get("telefone") or contexto.get("telefone"))
     nome = inputs.get("nome")
     motivo = inputs.get("motivo") or "assunto para consultor"
+    if not inputs.get("imovel_ref") and (ref := await _run(imovel_citado, inputs.get("resumo"), inputs.get("motivo"))):
+        inputs = {**inputs, "imovel_ref": ref}  # #20 (14/12): «sobre o FH2586» no texto = o imóvel da escalada
 
     # Na voz uma chamada é uma conversa só: a 2.ª escalada com outro motivo (modelo + rede em código no mesmo turno, ou o
     # modelo outra vez no turno seguinte) é a mesma pessoa a pedir o mesmo contacto: 3 tarefas e emails a 04/12.
@@ -997,7 +1001,7 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
     if voz:
         motivo = await _run(_motivo_da_escalada_pendente, contexto.get("conversa_id")) or motivo
     if await _run(
-        _tarefa_ja_registada, contexto.get("conversa_id"), "escalar", "motivo", motivo,
+        _tarefa_ja_registada, contexto.get("conversa_id"), "escalar", "motivo", motivo, inputs.get("imovel_ref"),
     ):
         # Informação nova depois de escalar (13/10: "só dá para a semana" ficou sem registo e a
         # candidata foi avisada de que o responsável "teria isso em conta"): acrescenta à tarefa e avisa.
@@ -1010,9 +1014,10 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
             resumo_novo = f"{bloco}\n{resumo_novo}".strip()
         if motivo_pedido != motivo and resumo_novo:
             resumo_novo = f"({motivo_pedido}) {resumo_novo}"
-        if await _run(_atualizar_escalada, contexto.get("conversa_id"), motivo, resumo_novo):
+        if await _run(_atualizar_escalada, contexto.get("conversa_id"), motivo, resumo_novo, inputs.get("imovel_ref")):
             ligacao = await _run(consultoras_do_telefone, telefone)
             nome = nome or ligacao.get("cliente_nome")
+            para_extra, cc_diretor, nota_destino = destinos_da_escalada(inputs.get("imovel_ref"), ligacao)
             await _run(
                 notificar,
                 f"{_PREFIXO_URGENTE}Atualização da escalada — {motivo} — {nome or telefone or 'contacto'}",
@@ -1021,13 +1026,15 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
                     "",
                     f"Contacto: {nome or '—'} — {telefone or '—'}",
                     texto_das_consultoras(ligacao),
+                    nota_destino,
                     "",
                     f"Nova informação: {resumo_novo}",
                     "",
                     "A tarefa no painel foi atualizada com este texto.",
                 ) if p is not None),
                 inputs.get("imovel_ref"),
-                ligacao["emails"],
+                para_extra,
+                cc_diretor,
             )
             return "Atualizado: o responsável vê a nova informação. Confirma à pessoa, sem prometer prazos."
         return "Já está registado. Confirma ao cliente que entram em contacto — não repitas o registo nem chames esta tool outra vez."
@@ -1051,6 +1058,7 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
     prefixo = _PREFIXO_URGENTE
     ligacao = await _run(consultoras_do_telefone, telefone)  # quem trata deste telefone no eGO (pedido #20)
     nome = nome or ligacao.get("cliente_nome")  # o modelo nem sempre o passa; a oportunidade ligada ao telefone sabe-o
+    para_extra, cc_diretor, nota_destino = destinos_da_escalada(inputs.get("imovel_ref"), ligacao)
     await _run(
         _inserir_tarefa,
         {
@@ -1097,6 +1105,7 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
             f"Motivo:   {motivo}",
             f"Imóvel:   {inputs['imovel_ref']}" if inputs.get("imovel_ref") else None,
             texto_das_consultoras(ligacao),
+            nota_destino,
             f"Conversa: {contexto['conversa_id']} ({agente}, {contexto.get('canal', '?')}) — ver em Painel › Agentes › Conversas"
             if contexto.get("conversa_id") else None,
             "",
@@ -1108,7 +1117,8 @@ async def _escalar_para_humano(inputs: dict, contexto: dict) -> str:
             else "O consultor entra em contacto directamente (próximo dia útil se for fora de horas).",
         ) if p is not None),
         inputs.get("imovel_ref"),
-        ligacao["emails"],  # `para_extra`: as consultoras das oportunidades ativas deste telefone
+        para_extra,  # sem imóvel: a consultora das OPs do telefone, só se for uma (#20, 14/12)
+        cc_diretor,
     )
 
     if _avaliacao_a_distancia(inputs):
@@ -1144,7 +1154,7 @@ def _motivo_da_escalada_pendente(conversa_id: str | None) -> str | None:
     return (r[0].get("motivo") or None) if r else None
 
 
-def _atualizar_escalada(conversa_id: str | None, motivo: str, resumo: str) -> bool:
+def _atualizar_escalada(conversa_id: str | None, motivo: str, resumo: str, imovel_ref: str | None = None) -> bool:
     """Acrescenta `resumo` à descrição da tarefa de escalada PENDENTE desta conversa e motivo.
 
     Devolve True só se alterou algo: sem conversa/resumo, tarefa não pendente, resumo já contido
@@ -1152,11 +1162,12 @@ def _atualizar_escalada(conversa_id: str | None, motivo: str, resumo: str) -> bo
     if not conversa_id or not resumo:
         return False
     sb = get_supabase()
-    linhas = (
+    q = (
         sb.table("agente_tarefas").select("id,descricao")
         .eq("conversa_id", conversa_id).eq("tipo", "escalar").eq("motivo", motivo)
-        .eq("estado", "pendente").limit(1).execute().data
+        .eq("estado", "pendente")
     )
+    linhas = (q.eq("imovel_ref", imovel_ref) if imovel_ref else q).limit(1).execute().data
     if not linhas:
         return False
     atual = linhas[0].get("descricao") or ""
@@ -1170,7 +1181,7 @@ def _atualizar_escalada(conversa_id: str | None, motivo: str, resumo: str) -> bo
     return True
 
 
-def _tarefa_ja_registada(conversa_id: str | None, tipo: str, coluna: str, valor: str | None) -> bool:
+def _tarefa_ja_registada(conversa_id: str | None, tipo: str, coluna: str, valor: str | None, imovel_ref: str | None = None) -> bool:
     """Evita duplicar tarefa (e o email que a acompanha) quando o modelo repete
     a mesma tool dentro da mesma conversa.
 
@@ -1197,6 +1208,8 @@ def _tarefa_ja_registada(conversa_id: str | None, tipo: str, coluna: str, valor:
     )
     if valor:
         q = q.eq(coluna, valor)
+    if imovel_ref:  # o mesmo motivo para outro imóvel é uma tarefa (e um email) novos (#20, 14/12)
+        q = q.eq("imovel_ref", imovel_ref)
     return bool(q.limit(1).execute().data)
 
 
