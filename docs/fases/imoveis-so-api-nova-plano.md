@@ -163,3 +163,16 @@ imóveis sem `HasGPSLocation`: apagava-as. Por isso só 9 dos 45 publicados tinh
 está na BD; um pino real da Web API continua a ganhar. Compromisso aceite: um pino removido no eGO já não limpa a BD. Prova a 24/12, depois do
 sync das 13:23: 33 de 45 publicados com GPS (eram 9) e as 24 mantidas. Os 12 restantes só têm centróide, que o `morada_gps` recusa de propósito.
 **Para o corte:** o sync novo (`ListRealestateByPage`) tem de manter esta regra (nunca escrever `None` por cima de uma coordenada), ou o problema volta.
+
+## Corte: passos 1 a 3 em código (29/12, por commitar e por deployar)
+
+1. **Características e localização ligadas ao sync novo** (`planear_campos_api_nova`, `sync_campos_api_nova`): corre no diário das 06:47 e no
+   incremental, com o resumo em `campos_api_nova`. Atrás do interruptor `IMOVEIS_CAMPOS_API_NOVA` no Fly: **vazio = só conta** (dry-run no resumo,
+   sem escrever), qualquer valor = grava. Vale para os imóveis do site (`disponivel_na_api`) que não são `fonte='manual'`.
+2. **Nunca `None` por cima de uma coordenada:** nada do sync novo escreve `latitude`/`longitude` (só o `morada_gps`, em campos vazios); teste dedicado.
+3. **Regra para linhas existentes:** as 11 características são booleanas e a API nova ganha, também a `False`; concelho, freguesia e zona só se
+   escrevem com valor (um vazio nunca apaga um texto). Medido em leitura a 29/12: 219 imóveis no site, **0 diferenças nos 45 publicados**; as 60
+   que diferem são todas não publicadas (Por validar, Retirado, etc.) que a Web API nunca atualizou. Ligar o interruptor grava essas 60 e mais nada.
+
+Falta: ligar o interruptor (depois de deploy) e uns dias de comparação com o relatório de diferenças; só então desligar `sync-imoveis-manha`/`tarde`
+(depende das respostas do Miguel sobre `ego_id`/`RID` e `video_url`/`visita_virtual_url`/`destaque`).

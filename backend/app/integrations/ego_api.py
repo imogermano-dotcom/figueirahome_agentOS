@@ -408,6 +408,20 @@ def localizacao(loc_id: int) -> tuple[str | None, int | None]:
     return x.get("name"), x.get("level")
 
 
+def niveis_da_localizacao(loc_id: int) -> dict:
+    """`ListLocationById` de um imóvel: `level3`/`level4`/`level5` = ids do concelho, da freguesia e da zona (`level5` vazio sem zona)."""
+    d = _pedido("GET", "/metadata/Location/ListLocationById", params={"locationIds": loc_id})
+    return d[0] if d else {}
+
+
+_APPLICATION_ID = 6429  # `applicationId` do eGO Real Estate nos pedidos de metadados
+
+
+def lista_de_features() -> list[dict]:
+    """`ListFeature`: cada `id` com as `tag`s (separadas por `;`) que o sync traduz em booleanos (`imoveis_sync.tags_por_feature`)."""
+    return _pedido("GET", "/realestate/Feature/ListFeature", params={"applicationId": _APPLICATION_ID})
+
+
 def tipos_de_tarefa() -> dict[int, str]:
     """`eventTypeId` → nome em PT-PT (`ListTaskType`, 33 a 17/11). É o `tarefa_titulo` que o relatório sempre deu."""
     d = _pedido("GET", "/task/TaskMetadata/ListTaskType")

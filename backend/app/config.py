@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     lead_compra_ego_desde: str = ""
     # Pedido #17 (27/11): o n8n cria a lead no eGO à entrada (`POST /api/leads/meta/{id}/entrada`). Vazio = o endpoint não faz nada.
     lead_entrada_ego: str = ""
+    # Corte da Web API (`imoveis-so-api-nova-plano.md`, Fase 2): características e localização dos imóveis do site gravadas pela API
+    # nova. Vazio = só conta (dry-run no resumo do sync); qualquer valor = grava.
+    imoveis_campos_api_nova: str = ""
     # Pedido #17, fase 3: a conversa entra como nota na lead/oportunidade do eGO (`notas_para_ego`, cron de 10 em 10 min). Vazio = só conta (dry-run).
     lead_notas_ego: str = ""
     # Pedido #17: quem responde à Matilde com interesse real também vira lead no eGO. Vazio = desligado (nada se marca).

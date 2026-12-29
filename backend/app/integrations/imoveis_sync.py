@@ -1055,6 +1055,111 @@ async def sync_ficha(origem: str = "manual", dry: bool = True, api: dict[str, di
     return resumo
 
 
+# ── Corte da Web API: características e localização pela API nova (`docs/fases/imoveis-so-api-nova-plano.md`, Fase 2) ──
+
+_COLS_FEATURES = tuple(_FEATURE_BOOLS)
+_COLS_LOCALIZACAO = tuple(c for c, _ in _NIVEIS_LOCALIZACAO)
+
+
+def planear_campos_api_nova(api: dict[str, dict], existentes: dict[str, dict], tag_de: dict[int, set[str]], localizacao_de) -> dict[str, dict]:
+    """`{ref: {coluna: valor}}` só com o que difere. Vale para os imóveis do site (`disponivel_na_api`) que não são `fonte='manual'`,
+    os que a Web API escrevia; os outros não têm quem os leia.
+
+    Regra para linhas existentes (decidida a 29/12; medido 0 diferenças nos 45 publicados):
+    - as 11 características são booleanas e a API nova ganha, também a `False` (uma varanda tirada no eGO tira-se aqui);
+    - concelho, freguesia e zona só se escrevem com valor: **nunca um vazio por cima de um texto** (a zona vem vazia quando o
+      eGO não a tem, e a BD pode tê-la; mesma lição do GPS, `preservar_gps`). Letras maiúsculas/minúsculas iguais não contam.
+    Nunca toca em `latitude`/`longitude` (GPS: Fase 1b só preenche vazios)."""
+    plano: dict[str, dict] = {}
+    for ref, item in api.items():
+        atual = existentes.get(ref)
+        if atual is None or not atual.get("disponivel_na_api") or atual.get("fonte") == "manual":
+            continue
+        v = {c: b for c, b in caracteristicas_da_api_nova(item, tag_de).items() if bool(atual.get(c)) != b}
+        for campo, nome in localizacao_de(item).items():
+            if nome and (atual.get(campo) or "").strip().lower() != nome.strip().lower():
+                v[campo] = nome
+        if v:
+            plano[ref] = v
+    return plano
+
+
+def _localizacao_de_com_cache(ego_api):
+    """`item → {concelho, freguesia, zona}` com cache por `locationId` e por id de nível (poucas zonas distintas: 3 pedidos cada)."""
+    niveis: dict[int, dict] = {}
+    nomes: dict[int, str | None] = {}
+
+    def nome_de(i):
+        if i not in nomes:
+            nomes[i] = ego_api._com_espera(lambda: ego_api.localizacao(i))[0]
+        return nomes[i]
+
+    def de(item):
+        lid = item.get("locationId")
+        if not lid:
+            return dict.fromkeys(_COLS_LOCALIZACAO)
+        if lid not in niveis:
+            niveis[lid] = ego_api._com_espera(lambda: ego_api.niveis_da_localizacao(lid))
+        return localizacao_da_api_nova(niveis[lid], nome_de)
+
+    return de
+
+
+async def sync_campos_api_nova(origem: str = "manual", dry: bool = True, api: dict[str, dict] | None = None,
+                               registar: bool = True) -> dict:
+    """Grava características e localização dos imóveis do site a partir da API nova (o que o `sync-imoveis-manha`/`tarde` da Web
+    API ainda escreve). `dry=True` por omissão: só conta. `api` restringe a leitura (o incremental passa os poucos alterados)."""
+    from app.integrations import ego_api
+
+    if api is None:
+        api = ego_api.um_por_referencia(await _run(ego_api.todos_os_imoveis))
+    cols = ",".join(["imovel_ref", "fonte", "disponivel_na_api", *_COLS_FEATURES, *_COLS_LOCALIZACAO])
+
+    def _ler():
+        linhas, inicio = [], 0
+        while True:
+            lote = (get_supabase().table("imoveis").select(cols).eq("disponivel_na_api", True)
+                    .range(inicio, inicio + 999).execute().data)
+            linhas += lote
+            inicio += 1000
+            if len(lote) < 1000:
+                return linhas
+
+    existentes = {x["imovel_ref"]: x for x in await _run(_ler)}
+    visiveis = {r: i for r, i in api.items() if r in existentes}
+    if not visiveis:
+        return {"dry": dry, "imoveis_a_atualizar": 0, "por_campo": {}, "atualizados": 0, "erros": 0}
+    tag_de = tags_por_feature(await _run(ego_api.lista_de_features))
+    plano = await _run(lambda: planear_campos_api_nova(visiveis, existentes, tag_de, _localizacao_de_com_cache(ego_api)))
+    por_campo: dict[str, int] = {}
+    for v in plano.values():
+        for c in v:
+            por_campo[c] = por_campo.get(c, 0) + 1
+    resumo = {"dry": dry, "imoveis_a_atualizar": len(plano), "por_campo": por_campo, "atualizados": 0, "erros": 0}
+    if not dry:
+        for ref, v in plano.items():
+            try:
+                await _run(get_supabase().table("imoveis").update(v).eq("imovel_ref", ref).execute)
+                resumo["atualizados"] += 1
+            except Exception:
+                logger.exception("Falha a gravar características/localização de %s", ref)
+                resumo["erros"] += 1
+        if registar:
+            await _log_execucao("egorealestate_campos_api_nova", resumo, [], origem)
+    return resumo
+
+
+async def _campos_api_nova_no_sync(origem: str, dry: bool, api: dict[str, dict]) -> dict:
+    """Ligação aos syncs de todos os estados e incremental: com `IMOVEIS_CAMPOS_API_NOVA` vazio só conta (dry-run no resumo);
+    uma falha aqui não derruba o sync que já correu."""
+    try:
+        r = await sync_campos_api_nova(origem, dry or not settings.imoveis_campos_api_nova, api, registar=False)
+        return {k: r[k] for k in ("dry", "imoveis_a_atualizar", "por_campo", "atualizados", "erros")}
+    except Exception as e:
+        logger.exception("Falha a sincronizar características e localização")
+        return {"erro": repr(e)}
+
+
 async def sync_imoveis_todos(origem: str = "manual", dry: bool = False) -> dict:
     """Traz para `imoveis` os imóveis de TODOS os estados (a Web API só dá os publicados). Nunca apaga linhas e não
     escreve em imóveis que a Web API vê nem em `fonte='manual'`. `dry=True` só conta."""
@@ -1123,6 +1228,7 @@ async def sync_imoveis_todos(origem: str = "manual", dry: bool = False) -> dict:
     except Exception as e:
         logger.exception("Falha a preencher a ficha dos imóveis no sync diário")
         resumo["ficha"] = {"erro": repr(e)}
+    resumo["campos_api_nova"] = await _campos_api_nova_no_sync(origem, dry, api)
     if not dry:
         await _log_execucao("egorealestate_imoveis_todos", resumo, [], origem)
     return resumo
@@ -1215,6 +1321,8 @@ async def sync_imoveis_incremental(origem: str = "manual", dry: bool = False) ->
         except Exception as e:
             logger.exception("Falha a preencher a ficha dos imóveis (incremental)")
             resumo["ficha"] = {"erro": repr(e)}
+        if refs:
+            resumo["campos_api_nova"] = await _campos_api_nova_no_sync(origem, dry, api)
         resumo["duracao_s"] = round((datetime.now(timezone.utc) - agora).total_seconds(), 1)
         if resumo["erros"] == 0:  # o ponto de partida só avança numa corrida sem erros: a seguinte repete a janela
             await _log_execucao(TIPO_INCREMENTAL, resumo, [], origem)

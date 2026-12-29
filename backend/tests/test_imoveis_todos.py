@@ -19,6 +19,15 @@ from app.api.deps import require_sync_access  # noqa: E402
 from app.integrations import ego_api, imoveis_sync as sync  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _sem_campos_api_nova_reais(monkeypatch):
+    """Os testes dos syncs não vão à BD nem ao eGO buscar características e localização."""
+    async def vazio(*a, **k):
+        return {"dry": True, "imoveis_a_atualizar": 0, "por_campo": {}, "atualizados": 0, "erros": 0}
+
+    monkeypatch.setattr(sync, "sync_campos_api_nova", vazio)
+
+
 def _item(ref="FH1", estado=7, **kw):
     base = {"reference": ref, "id": 1, "realestateStatusId": estado, "fieldStatusId": 0, "lastUpdate": "2026-10-14T14:37:10",
             "createDate": "2026-10-01T10:00:00", "name": {"PT-PT": "T2 em Teste"}, "rooms": 2, "bathrooms": 1, "nettArea": 78.0,
@@ -439,3 +448,74 @@ def test_escritas_limitadas_por_volta_e_primeiro_o_que_muda_angariador_ou_estado
     bd = _mundo(monkeypatch, api, linhas)
     r = asyncio.run(sync.sync_imoveis_todos("cron", dry=False))
     assert (r["atualizados"], r["adiados"]) == (1, 1) and bd.updates[0][1][0] == ("eq", "imovel_ref", "A")
+
+
+# ── Corte da Web API: características e localização pela API nova ────────────────────────────────────────────────
+
+_TAG_DE = {10: {"PROPERTY_HAS_GARAGE"}, 11: {"PROPERTY_HAS_BALCONY"}}
+_LOC = {"concelho": "Figueira da Foz", "freguesia": "Tavarede", "zona": None}
+
+
+def _linha(**kw):
+    base = {"disponivel_na_api": True, "fonte": "egorealestate", "concelho": "Figueira da Foz", "freguesia": "Tavarede", "zona": "Zona Alta",
+            **dict.fromkeys(sync._FEATURE_BOOLS, False)}
+    return base | kw
+
+
+def test_campos_api_nova_so_o_que_difere_e_nunca_vazio_por_cima_de_texto():
+    api = {"FH1": _item("FH1", features=[{"featureId": 10}]), "FH2": _item("FH2", features=[])}
+    existentes = {"FH1": _linha(), "FH2": _linha(varanda=True)}
+    plano = sync.planear_campos_api_nova(api, existentes, _TAG_DE, lambda item: _LOC)
+    assert plano["FH1"] == {"garagem": True}, "zona vazia na API não apaga a zona da BD"
+    assert plano["FH2"] == {"varanda": False}, "a característica tirada no eGO tira-se"
+    assert sync.planear_campos_api_nova(api, {"FH1": _linha(garagem=True), "FH2": _linha(concelho="figueira da foz")}, _TAG_DE, lambda i: _LOC) == {}, "igual (maiúsculas à parte) = nada a fazer"
+
+
+def test_campos_api_nova_preenche_localizacao_vazia_ou_diferente():
+    plano = sync.planear_campos_api_nova({"FH1": _item("FH1")}, {"FH1": _linha(freguesia=None, zona=None)}, _TAG_DE,
+                                         lambda i: {"concelho": "Figueira da Foz", "freguesia": "Buarcos", "zona": "Praia"})
+    assert plano == {"FH1": {"freguesia": "Buarcos", "zona": "Praia"}}
+
+
+def test_campos_api_nova_ignora_manual_fora_do_site_e_ref_desconhecida():
+    api = {r: _item(r, features=[{"featureId": 10}]) for r in ("M", "F", "N")}
+    existentes = {"M": _linha(fonte="manual"), "F": _linha(disponivel_na_api=False)}
+    assert sync.planear_campos_api_nova(api, existentes, _TAG_DE, lambda i: _LOC) == {}
+
+
+def test_nada_do_sync_novo_escreve_gps():
+    """A Web API apagava coordenadas a `None` (23/12). No corte, só o `morada_gps` as preenche e só se estiverem vazias."""
+    api = {"FH1": _item("FH1", features=[{"featureId": 10}], gpsLat=40.1, gpsLon=-8.8, estado=2)}
+    campos = sync.planear_campos_api_nova(api, {"FH1": _linha()}, _TAG_DE, lambda i: _LOC)["FH1"]
+    novo = sync.mapear_imovel_novo(api["FH1"])
+    plano = sync.planear_imoveis_todos(api, {"FH1": {"imovel_ref": "FH1", "disponibilidade": "Em Prospecção", "disponivel_na_api": False,
+                                                     "ego_atualizado_em": None, "fonte": "egorealestate"}})
+    escritos = [campos, novo, *[v for _, v in plano["atualizar"]]]
+    assert not any(k in e for e in escritos for k in ("latitude", "longitude"))
+    # coordenada já na BD e API sem pino real: o plano da morada não a toca
+    sem_pino = {"FH1": _item("FH1", gpsLat=None, gpsLon=None)}
+    assert sync.planear_morada_gps(sem_pino, {"FH1": {"latitude": 40.1, "longitude": -8.8}})["valores"] == {}
+
+
+def test_interruptor_vazio_so_conta_e_ligado_grava(monkeypatch):
+    chamadas = []
+
+    async def fake(origem, dry, api, registar=True):
+        chamadas.append(dry)
+        return {"dry": dry, "imoveis_a_atualizar": 1, "por_campo": {"garagem": 1}, "atualizados": 0, "erros": 0}
+
+    monkeypatch.setattr(sync, "sync_campos_api_nova", fake)
+    monkeypatch.setattr(sync.settings, "imoveis_campos_api_nova", "")
+    asyncio.run(sync._campos_api_nova_no_sync("cron", False, {}))
+    monkeypatch.setattr(sync.settings, "imoveis_campos_api_nova", "1")
+    asyncio.run(sync._campos_api_nova_no_sync("cron", False, {}))
+    asyncio.run(sync._campos_api_nova_no_sync("cron", True, {}))
+    assert chamadas == [True, False, True], "vazio = dry; ligado grava; `dry` do pedido manda sempre"
+
+
+def test_falha_nos_campos_api_nova_nao_derruba_o_sync(monkeypatch):
+    async def rebenta(*a, **k):
+        raise RuntimeError("eGO em baixo")
+
+    monkeypatch.setattr(sync, "sync_campos_api_nova", rebenta)
+    assert "erro" in asyncio.run(sync._campos_api_nova_no_sync("cron", False, {}))
