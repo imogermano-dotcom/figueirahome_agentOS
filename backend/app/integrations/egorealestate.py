@@ -35,6 +35,7 @@ paginado via get_properties_page, sem depender de Latest.
 import httpx
 
 from app.config import settings
+from app.integrations.ego_api import _UA
 
 
 def _headers() -> dict:
@@ -46,7 +47,7 @@ def _headers() -> dict:
 
 async def get_properties_page(page: int, per_page: int = 100) -> tuple[list[dict], int]:
     """Uma página da listagem completa (sem filtros) — usada no full sync inicial."""
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, headers={"User-Agent": _UA}) as client:
         resp = await client.get(
             f"{settings.egorealestate_base_url}/v1/Properties",
             headers=_headers(),
@@ -70,7 +71,7 @@ async def get_property_detail(ego_id: int) -> dict:
     que gravá-lo sem os campos do detalhe — o `visita_virtual_url` iria a NULL e
     apagaria um link bom por causa de uma falha passageira.
     """
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, headers={"User-Agent": _UA}) as client:
         resp = await client.get(
             f"{settings.egorealestate_base_url}/v1/Properties/{ego_id}",
             headers=_headers(),

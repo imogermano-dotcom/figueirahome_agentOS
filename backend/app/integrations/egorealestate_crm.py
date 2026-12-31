@@ -14,6 +14,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.config import settings
+from app.integrations.ego_api import _UA
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +160,8 @@ def authenticated_client() -> httpx.AsyncClient:
     """Sessão httpx com a base_url do backoffice — chamar `await _login(client)`
     antes de usar. Devolvida sem login para o caller poder reutilizar a mesma
     sessão em várias chamadas (`fetch_all` + `fetch_detail`) com 1 só login."""
-    return httpx.AsyncClient(base_url=settings.egorealestate_crm_base_url, timeout=30, follow_redirects=True)
+    return httpx.AsyncClient(base_url=settings.egorealestate_crm_base_url, timeout=30, follow_redirects=True,
+                             headers={"User-Agent": _UA})
 
 
 def _clean(s: str | None) -> str | None:
