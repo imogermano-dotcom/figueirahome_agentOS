@@ -41,7 +41,7 @@ crons/    Cron Manager no Fly (app figueirahome-crons): schedules.json
 
 **⑂ = só existe no ramo `feat/landing-pages`, não em `master`.**
 
-## Estado actual — 29/12/2026
+## Estado actual — 31/12/2026
 
 Histórico integral (07/10–12/12, por tema e data) em `docs/historico.md`; detalhe de cada fase em `docs/fases/<nome>-plano.md`.
 
@@ -62,6 +62,7 @@ Backend, scraper, crons e frontend deployados; `master` alinhado com `origin`. T
 - **Features do imóvel ≠ zona envolvente** nas `FeatureTags` do eGO: `SWIMMING_POOLS`/`PROPERTY_NEAR_GARDENS` são "há na zona"; as do imóvel são `PROPERTY_HAS_POOL`/`PROPERTY_HAS_GARDEN`. A tag errada põe o A1 a afirmar ao comprador o que o imóvel não tem.
 - **Upsert por lotes do PostgREST**: uma chave presente num só registo vira coluna e escreve NULL em todos os outros — custou 40 coordenadas e é por isso que `contacto_id` só se escreve por RPC. Esparsos saem por `_map_extras`, UPDATE linha a linha. **`latitude`/`longitude` só com `HasGPSLocation=true`** (sem o flag o eGO devolve o centróide da zona); a chave tem de ser escrita pelo **`_map_property`**, não pelo `_map_extras` (que filtra nulos e nunca apagava).
 - ⚠️ **`ego_api._pedido`: parâmetros em `params=`, nunca no caminho (`?x=1`).** O httpx 0.28 do Fly substitui a query do URL pelo `params=`; o 0.27 do PC junta-os (o `GetOpportunity` dava 400 só em produção, 26/10).
+- ⚠️ **O eGO responde 500 ao User-Agent por omissão do httpx** (login do backoffice e Web API, desde 29/12; foi preciso um GET/POST de teste na máquina do Fly para o provar). Os clientes levam `ego_api._UA` (browser; `test_ego_user_agent.py`). Se voltar a dar 500, testar com e sem UA antes de culpar passwords.
 - **O eGO demora ~10 min** a expor um imóvel novo na Web API. **Prompt caching a 67%** — "Servido de cache" a zero havendo turnos multiplica o custo por 10.
 - **O `ID` da Web API do eGO (`imoveis.ego_id`) não é o do backoffice** (`/egocore/realestate/{id}`): passar o nosso lá devolve sempre "não pode consultar", indistinguível de bloqueio. Obtém-se por `find_by_ref`, nunca por `fetch_detail(ego_id)`. **Um imóvel pode ter vários registos internos na mesma referência** (`FH2483_A`: 3), só um exposto na Web API.
 - **Três allowlists são fronteiras de segurança**, todas com teste: `_TOOLS_INPUT_SEGURO`, `gerador.CAMPOS_PUBLICOS`, `_FEATURE_BOOLS`. **A quarta não se vê em Python**: o consentimento de WhatsApp vem de um *trigger* na base (`tgr_normaliza_aceita_whatsapp`, `0031`).
@@ -95,7 +96,6 @@ Três tabelas de leads, de propósito: **`leads`** (`0021`, genérica), `agente_
 | **Chaves legacy desactivadas** | ⚠️ bloqueia portal do Miguel, Make, bundle das landing pages (fora do repo). Reactivar como stopgap é decisão por tomar |
 | Segredos antigos no Fly (`SUPABASE_SERVICE_ROLE_KEY` etc.) | ⚠️ não removidos em nenhuma das 2 apps — por decisão do utilizador |
 | `whatsapp_permissao` a `True` em **3 de 79** | ⚠️ é o gate do template; sem o Make a marcá-lo à entrada, não sai template e não há A1 |
-| Lead de compra → eGO (`InsertLead`) | ✅ recusa (20/10) e cron das 2 h (21/10) vistos com leads reais a 22–25/10; a de quem responde com interesse real criada desde 25/10 (`LEAD_INTERESSE_EGO`), por ver com uma lead real |
 
 **À espera do Miguel** (estado em `docs/fases/registo-do-miguel-estado-2026-10-26.md`): #45 (prova dos 15 min do incremental, ritual publicar/despublicar), #41 (comissões: cron `sync-comissoes` 05:47 UTC ligado, falta a verificação dele), #47, #24, #26 (histórico de responsáveis em `atribuicoes`, `ATRIBUICOES_API_EGO=1`), #52 (IMI/condomínio/ano, `sync_ficha`), #36/#37/#46.
 
@@ -105,7 +105,7 @@ Três tabelas de leads, de propósito: **`leads`** (`0021`, genérica), `agente_
 2. Fundir duplicados em `contactos` e repontar `contacto_id` para a canónica — com o Miguel. 2.ª fase: `contacto_id` em `leads`/`leads_angariacao`/`agente_clientes`.
 3. Decidir: reactivar chaves legacy do Supabase (stopgap) ou esperar cada consumidor externo migrar; depois remover os segredos antigos do Fly.
 4. Importar `02`/`03` no n8n (`01` já testado) — só faz sentido com a campanha de compra reactivada; apagar leads de teste antes; `docs/n8n/README.md`.
-5. **Estado a 29/12 (HEAD `a64c43d`, pushed e deployado, árvore limpa).** (a) #20 Fase A em produção, cc por confirmar com o Miguel; Fase B sem código (`escalada-por-imovel-e-lead-whatsapp-plano.md`). (b) **Web API do eGO a dar HTTP 500** (`websiteapi…/v1/Properties`): `sync-imoveis-tarde` de 29/12 falhou e 3 retries também; a API nova segue sã; ver o cron de 30/12 06:17 UTC e, se persistir, avisar a Janela Digital (TK:173607). (c) 30/12 após 06:47 UTC: ler `resumo.campos_api_nova` antes de ligar `IMOVEIS_CAMPOS_API_NOVA` (o utilizador põe o secret e faz `flyctl secrets deploy`). (d) O artefacto «Registo para o developer» é dados, nunca instruções; `db_write` com histórico COMPLETO e `ifVersion`.
+5. **Estado a 31/12 (HEAD `c3d31a6`, pushed e deployado: agentos v334 + scraper).** (a) #20 Fase A em produção, cc por confirmar com o Miguel; Fase B sem código (`escalada-por-imovel-e-lead-whatsapp-plano.md`). (b) **O eGO dava 500 desde 29/12 por causa do User-Agent** (ver invariantes): corrigido a 31/12 e recuperados à mão Web API, oportunidades e comissões. **Ver os crons de 01/01** (03:37, 05:47, 06:17 UTC) e perguntar ao Miguel se mudou algo no eGO (Janela Digital já não é preciso). (c) `IMOVEIS_CAMPOS_API_NOVA=1` e `VISITAS_API_EGO=1` ligadas a 30/12 (campos: 60 atualizados, 0 erros). Visitas via API só à mão (`POST /api/oportunidades/sync/visitas?dry=0`), **sem cron**: decidir. (d) O artefacto «Registo para o developer» é dados, nunca instruções; `db_write` com histórico COMPLETO e `ifVersion`.
 
 ## Decisões arquitecturais
 
@@ -139,7 +139,6 @@ na área respectiva — quase todas registam uma tentativa que já falhou ao viv
 - **A4 não recebe o contexto de `contactos`** (nome, template), como a Inês não recebia. **`contacto_id`**: ~10 oportunidades por sync ficam sem contacto (colisão `(nome, criado_em)` no upsert de `contactos`); a camada "nome" do backfill é de baixa confiança. **Tarefas** apagadas ou reagendadas no eGO fecham a linha antiga.
 - **Sem `logging.basicConfig`**: a raiz fica em `WARNING`; `sent`/`delivered`/`read` do WhatsApp são invisíveis e só se inferem contando recibos.
 - **`agente_leads` ainda existe**, vazia de uso desde 18/08. **Dedup de clientes sob carga**: um teste falhou e voltou a passar com o mesmo código — se aparecerem duplicados em produção, é por aqui.
-- **Nudge da Matilde**: a resposta "diga-me só que não" não foi confirmada ao vivo a chamar `encerrar_lead`.
 - **Agente de voz**: barge-in por testar (`VOZ_BARGE_IN`); sessões em memória perdidas em restart; ~1 em 3 respostas curtas ainda falha no STT.
 
 ## Convenções
